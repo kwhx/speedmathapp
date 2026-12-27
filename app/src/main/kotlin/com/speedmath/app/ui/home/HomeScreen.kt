@@ -1,10 +1,13 @@
 package com.speedmath.app.ui.home
 
-import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,8 +28,6 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,16 +41,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speedmath.app.alarm.DeviceCompatibilityHelper
-import com.speedmath.app.data.db.SessionEntity
 import com.speedmath.app.data.repository.AppSettings
 import com.speedmath.app.data.repository.SpeedMathRepository
 import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.domain.model.SessionMode
 import com.speedmath.domain.modules.ModuleRegistry
 import com.speedmath.domain.session.StreakSummary
@@ -65,6 +69,7 @@ fun HomeScreen(
     onOpenOnboarding: () -> Unit
 ) {
     val colors = LocalSpeedMathColors.current
+    val motion = LocalSpeedMathMotion.current
     val context = LocalContext.current
     val settings by repository.observeSettings().collectAsState(initial = AppSettings())
     val streak by repository.observeStreakSummary().collectAsState(
@@ -107,38 +112,46 @@ fun HomeScreen(
                 Text(
                     text = "SpeedMath",
                     style = TextStyle(
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.4).sp,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
                         color = colors.text
                     )
                 )
                 Text(
                     text = todayLabel,
-                    style = TextStyle(fontSize = 14.sp, color = colors.muted)
+                    style = TextStyle(fontSize = 13.sp, color = colors.muted)
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onOpenStats) {
-                    Icon(
-                        imageVector = Icons.Outlined.BarChart,
-                        contentDescription = "Stats",
-                        tint = colors.text
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Settings",
-                        tint = colors.text
-                    )
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Row {
+                        IconButton(onClick = onOpenStats) {
+                            Icon(
+                                imageVector = Icons.Outlined.BarChart,
+                                contentDescription = "Stats",
+                                tint = colors.text
+                            )
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Settings",
+                                tint = colors.text
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Divided hairline KPI strip (per app-screens.md: one container split by 1px dividers)
+        // Divided hairline KPI strip (one container split by 1px dividers)
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -157,34 +170,40 @@ fun HomeScreen(
                         activeSession != null -> "Paused"
                         else -> "Pending"
                     },
-                    accentPositive = streak.todayCompleted,
+                    accentColor = when {
+                        streak.todayCompleted -> colors.positive
+                        activeSession != null -> colors.dataAccent
+                        else -> colors.text
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(modifier = Modifier.height(36.dp), thickness = 1.dp, color = colors.rule)
                 KpiCell(
                     label = "Streak",
                     value = "${streak.currentStreak}d",
+                    accentColor = if (streak.currentStreak > 0) colors.dataAccent else colors.text,
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(modifier = Modifier.height(36.dp), thickness = 1.dp, color = colors.rule)
                 KpiCell(
                     label = "Best",
                     value = "${streak.longestStreak}d",
+                    accentColor = colors.text,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Primary action block
+        // Hero action block with 8-module progress sequence strip
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(16.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 val active = activeSession
                 val headline = when {
@@ -197,49 +216,110 @@ fun HomeScreen(
                 }
                 val subline = when {
                     active != null -> "Question ${active.currentQuestionInModule + 1} · picks up where you stopped"
-                    streak.todayCompleted -> "Alarm won't ring again today. You can still run an extra session."
-                    else -> "8 modules in order · $fullQuestionCount questions (~12–15 min)"
+                    streak.todayCompleted -> "Alarm won't ring again today. Extra practice is always open."
+                    else -> "8 modules in fixed order · $fullQuestionCount questions (~12–15 min)"
                 }
 
-                Text(
-                    text = headline,
-                    style = TextStyle(
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.text
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = headline,
+                        style = TextStyle(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                            color = colors.text
+                        ),
+                        modifier = Modifier.weight(1f)
                     )
-                )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (streak.todayCompleted) colors.positiveBg else colors.dataAccentSoft
+                    ) {
+                        Text(
+                            text = when {
+                                streak.todayCompleted -> "Completed"
+                                active != null -> "In progress"
+                                else -> "Ready"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (streak.todayCompleted) colors.positiveInk else colors.dataAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 Text(
                     text = subline,
                     style = TextStyle(fontSize = 14.sp, color = colors.muted)
                 )
 
-                Button(
-                    onClick = { onStartDaily(false) },
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primaryFill,
-                        contentColor = colors.primaryInk
-                    ),
+                // 8-segment sequence strip (product signature element)
+                val activeIdx = active?.currentModuleIndex ?: -1
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ModuleRegistry.modules.forEachIndexed { idx, _ ->
+                        val segColor = when {
+                            streak.todayCompleted -> colors.positive
+                            active != null && idx < activeIdx -> colors.dataAccent
+                            active != null && idx == activeIdx -> colors.text
+                            else -> colors.raised
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .background(segColor, CircleShape)
+                        )
+                    }
+                }
+
+                val ctaInteraction = remember { MutableInteractionSource() }
+                val ctaPressed by ctaInteraction.collectIsPressedAsState()
+                val ctaScale by animateFloatAsState(
+                    targetValue = if (ctaPressed) 0.97f else 1f,
+                    animationSpec = motion.fastSpatial(),
+                    label = "primaryCtaScale"
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primaryFill,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .graphicsLayer {
+                            scaleX = ctaScale
+                            scaleY = ctaScale
+                        }
+                        .clickable(
+                            interactionSource = ctaInteraction,
+                            indication = null
+                        ) { onStartDaily(false) }
                 ) {
-                    Text(
-                        text = when {
-                            active != null -> "Resume Routine"
-                            streak.todayCompleted -> "Practice Again"
-                            else -> "Start Daily Routine"
-                        },
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = when {
+                                active != null -> "Resume Routine"
+                                streak.todayCompleted -> "Practice Again"
+                                else -> "Start Daily Routine"
+                            },
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primaryInk
+                        )
+                    }
                 }
 
                 if (active == null && !streak.todayCompleted) {
                     OutlinedButton(
                         onClick = { onStartDaily(true) },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = CircleShape,
                         border = BorderStroke(1.dp, colors.controlBorder),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -255,10 +335,10 @@ fun HomeScreen(
             }
         }
 
-        // Alarm & readiness notice if not fully ready or disabled
+        // Alarm & readiness status
         if (!readiness.allCoreReady || !settings.alarmEnabled) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = if (!readiness.allCoreReady && settings.alarmEnabled) colors.warningBg else colors.surface,
                 border = BorderStroke(
                     1.dp,
@@ -301,7 +381,7 @@ fun HomeScreen(
                             )
                             Text(
                                 text = if (!settings.alarmEnabled) {
-                                    "Set wake-up time and days to keep daily consistency"
+                                    "Set wake-up time and days to stay consistent"
                                 } else {
                                     "Tap to complete device setup for reliable lock-screen alarms"
                                 },
@@ -320,7 +400,7 @@ fun HomeScreen(
         } else {
             val timeStr = String.format(Locale.US, "%02d:%02d", settings.alarmHour, settings.alarmMinute)
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
                 modifier = Modifier
@@ -328,7 +408,7 @@ fun HomeScreen(
                     .clickable { onOpenSettings() }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -346,7 +426,7 @@ fun HomeScreen(
 
         // Optional Extra Drill
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
@@ -389,9 +469,9 @@ fun HomeScreen(
             }
         }
 
-        // Current levels table (clean rules and alignment, zero tiles/icons)
+        // Current levels table with compact level step dots
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -403,23 +483,17 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "Module",
-                        style = TextStyle(fontSize = 12.sp, color = colors.faint)
-                    )
-                    Text(
-                        text = "Current level",
-                        style = TextStyle(fontSize = 12.sp, color = colors.faint)
-                    )
+                    Text("Module", style = TextStyle(fontSize = 12.sp, color = colors.faint))
+                    Text("Current level", style = TextStyle(fontSize = 12.sp, color = colors.faint))
                 }
-                ModuleRegistry.modules.forEachIndexed { idx, mod ->
+                ModuleRegistry.modules.forEach { mod ->
                     val lvl = moduleStates[mod.id]?.currentLevel ?: 0
                     val spec = mod.levelSpec(lvl)
                     HorizontalDivider(color = colors.rule, thickness = 1.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -427,14 +501,32 @@ fun HomeScreen(
                             text = mod.displayName,
                             style = TextStyle(fontSize = 14.sp, color = colors.text)
                         )
-                        Text(
-                            text = spec.label,
-                            style = TextStyle(
-                                fontSize = 13.sp,
-                                color = colors.muted,
-                                fontFeatureSettings = "tnum"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                for (i in mod.levels.indices) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .background(
+                                                if (i <= lvl) colors.dataAccent else colors.raised,
+                                                CircleShape
+                                            )
+                                    )
+                                }
+                            }
+                            Text(
+                                text = spec.label,
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = colors.muted,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                modifier = Modifier.width(64.dp)
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -448,8 +540,8 @@ fun HomeScreen(
 private fun KpiCell(
     label: String,
     value: String,
-    modifier: Modifier = Modifier,
-    accentPositive: Boolean = false
+    accentColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalSpeedMathColors.current
     Column(
@@ -467,9 +559,8 @@ private fun KpiCell(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
-                color = if (accentPositive) colors.positive else colors.text
+                color = accentColor
             )
         )
     }
 }
-

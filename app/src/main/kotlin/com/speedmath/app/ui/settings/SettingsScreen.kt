@@ -158,7 +158,7 @@ fun SettingsScreen(
 
         // Alarm block
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -250,7 +250,7 @@ fun SettingsScreen(
 
         // Theme block
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -293,7 +293,7 @@ fun SettingsScreen(
 
         // Routine counts & target seconds editor
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -396,7 +396,7 @@ fun SettingsScreen(
 
         // Placement & Backup
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()

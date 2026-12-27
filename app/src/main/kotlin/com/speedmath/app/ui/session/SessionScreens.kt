@@ -1,6 +1,15 @@
 package com.speedmath.app.ui.session
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -8,12 +17,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -25,10 +36,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +53,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.speedmath.app.ui.components.CustomNumericKeypad
 import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.domain.model.AnswerInputMode
 import java.util.Locale
 
@@ -49,6 +64,7 @@ fun SessionScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val colors = LocalSpeedMathColors.current
+    val motion = LocalSpeedMathMotion.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Discard in-progress question when backgrounded; generate fresh question on return
@@ -99,10 +115,13 @@ fun SessionScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Module ${state.moduleIndex + 1} of ${state.totalModules}",
-                        style = TextStyle(fontSize = 13.sp, color = colors.muted, fontFeatureSettings = "tnum")
-                    )
+                    Surface(shape = CircleShape, color = colors.raised) {
+                        Text(
+                            text = "Module ${state.moduleIndex + 1} of ${state.totalModules}",
+                            style = TextStyle(fontSize = 12.sp, color = colors.muted, fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                     TextButton(onClick = onExitToHome) {
                         Text("Pause", color = colors.muted)
                     }
@@ -110,22 +129,23 @@ fun SessionScreen(
 
                 if (item != null) {
                     val spec = item.module.levelSpec(item.level)
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             text = item.module.displayName,
                             style = TextStyle(
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.6).sp,
                                 color = colors.text
                             )
                         )
                         Text(
                             text = "${spec.label} · ${spec.description}",
-                            style = TextStyle(fontSize = 15.sp, color = colors.muted)
+                            style = TextStyle(fontSize = 16.sp, color = colors.muted)
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = colors.surface,
                             border = BorderStroke(1.dp, colors.border),
                             modifier = Modifier.fillMaxWidth()
@@ -133,25 +153,27 @@ fun SessionScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
+                                    .padding(18.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
                                     Text("Questions", fontSize = 12.sp, color = colors.faint)
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         "${item.questionCount}",
-                                        fontSize = 20.sp,
+                                        fontSize = 22.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.text
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("Target", fontSize = 12.sp, color = colors.faint)
+                                    Text("Target pace", fontSize = 12.sp, color = colors.faint)
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         "${item.targetSeconds}s / question",
-                                        fontSize = 20.sp,
+                                        fontSize = 22.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = colors.text
+                                        color = colors.dataAccent
                                     )
                                 }
                             }
@@ -161,7 +183,7 @@ fun SessionScreen(
 
                 Button(
                     onClick = { viewModel.startCurrentModuleOrQuestion() },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primaryFill,
                         contentColor = colors.primaryInk
@@ -180,6 +202,23 @@ fun SessionScreen(
             val question = state.currentQuestion
             val isReveal = state.stage == SessionStage.REVEAL
             val elapsedSec = String.format(Locale.US, "%.1fs", state.elapsedMs / 1000.0)
+            val targetMs = (item?.targetSeconds ?: 10) * 1000f
+            val rawRatio = (state.elapsedMs / targetMs).coerceIn(0f, 1f)
+            val paceProgress by animateFloatAsState(
+                targetValue = rawRatio,
+                animationSpec = motion.fastEffects(),
+                label = "paceBar"
+            )
+            val overTarget = item != null && state.elapsedMs > item.targetSeconds * 1000L
+
+            // 2-second retrieval progress bar during REVEAL
+            val revealCountdown = remember(question?.questionKey, isReveal) { Animatable(1f) }
+            LaunchedEffect(isReveal, question?.questionKey) {
+                if (isReveal) {
+                    revealCountdown.snapTo(1f)
+                    revealCountdown.animateTo(0f, animationSpec = tween(2000, easing = LinearEasing))
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -188,41 +227,67 @@ fun SessionScreen(
                     .systemBarsPadding(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top progress & timer bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = item?.module?.displayName.orEmpty(),
-                            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.text)
-                        )
-                        Text(
-                            text = "Question ${state.questionIndexInModule + 1} of ${item?.questionCount ?: 0}",
-                            style = TextStyle(fontSize = 12.sp, color = colors.muted, fontFeatureSettings = "tnum")
-                        )
-                    }
+                Column {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = elapsedSec,
-                            style = TextStyle(
-                                fontSize = 14.sp,
-                                fontFeatureSettings = "tnum",
-                                color = if (item != null && state.elapsedMs > item.targetSeconds * 1000L) colors.negative else colors.muted
+                        Column {
+                            Text(
+                                text = item?.module?.displayName.orEmpty(),
+                                style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
                             )
-                        )
-                        if (!isReveal) {
-                            TextButton(onClick = { viewModel.submitAnswer(gaveUp = true) }) {
-                                Text("I don't know", fontSize = 13.sp, color = colors.muted)
+                            Text(
+                                text = "Question ${state.questionIndexInModule + 1} of ${item?.questionCount ?: 0}",
+                                style = TextStyle(fontSize = 12.sp, color = colors.muted, fontFeatureSettings = "tnum")
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (overTarget) colors.warningBg else colors.surface,
+                                border = BorderStroke(1.dp, if (overTarget) colors.warningBorder else colors.border)
+                            ) {
+                                Text(
+                                    text = elapsedSec,
+                                    style = TextStyle(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                        color = if (overTarget) colors.warningInk else colors.muted
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            if (!isReveal) {
+                                TextButton(onClick = { viewModel.submitAnswer(gaveUp = true) }) {
+                                    Text("I don't know", fontSize = 13.sp, color = colors.muted)
+                                }
                             }
                         }
+                    }
+
+                    // Thin pace indicator bar
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(colors.rule)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(paceProgress)
+                                .fillMaxHeight()
+                                .background(if (overTarget) colors.warningInk else colors.dataAccent)
+                        )
                     }
                 }
 
@@ -243,93 +308,124 @@ fun SessionScreen(
                         )
                     }
 
-                    if (question != null) {
-                        val promptText = question.prompt
-                        val promptFontSize = when {
-                            promptText.length > 34 -> 22.sp
-                            promptText.length > 18 -> 28.sp
-                            else -> 38.sp
-                        }
-                        Text(
-                            text = promptText,
-                            style = TextStyle(
-                                fontSize = promptFontSize,
-                                lineHeight = (promptFontSize.value + 8).sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                                color = colors.text,
-                                textAlign = TextAlign.Center
-                            )
-                        )
-                        question.hint?.let { hint ->
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = hint,
-                                style = TextStyle(fontSize = 13.sp, color = colors.muted)
-                            )
+                    AnimatedContent(
+                        targetState = question?.questionKey ?: "",
+                        transitionSpec = {
+                            fadeIn(animationSpec = motion.fastEffects()) togetherWith
+                                fadeOut(animationSpec = motion.fastEffects())
+                        },
+                        label = "questionPromptTransition"
+                    ) { _ ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (question != null) {
+                                val promptText = question.prompt
+                                val promptFontSize = when {
+                                    promptText.length > 34 -> 22.sp
+                                    promptText.length > 18 -> 28.sp
+                                    else -> 40.sp
+                                }
+                                Text(
+                                    text = promptText,
+                                    style = TextStyle(
+                                        fontSize = promptFontSize,
+                                        lineHeight = (promptFontSize.value + 8).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum",
+                                        color = colors.text,
+                                        textAlign = TextAlign.Center
+                                    )
+                                )
+                                question.hint?.let { hint ->
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = hint,
+                                        style = TextStyle(fontSize = 13.sp, color = colors.muted)
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(26.dp))
 
-                    // Answer display box
                     val grade = state.lastGrade
-                    val boxBg = when {
-                        grade == null -> colors.surface
-                        grade.isCorrect -> colors.positiveBg
-                        else -> colors.negativeBg
-                    }
-                    val boxBorder = when {
-                        grade == null -> colors.controlBorder
-                        grade.isCorrect -> colors.positive
-                        else -> colors.negative
-                    }
+                    val boxBg by animateColorAsState(
+                        targetValue = when {
+                            grade == null -> colors.surface
+                            grade.isCorrect -> colors.positiveBg
+                            else -> colors.negativeBg
+                        },
+                        animationSpec = motion.fastEffects(),
+                        label = "answerBoxBg"
+                    )
+                    val boxBorder by animateColorAsState(
+                        targetValue = when {
+                            grade == null -> colors.controlBorder
+                            grade.isCorrect -> colors.positive
+                            else -> colors.negative
+                        },
+                        animationSpec = motion.fastEffects(),
+                        label = "answerBoxBorder"
+                    )
 
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = boxBg,
                         border = BorderStroke(1.5.dp, boxBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(68.dp)
+                            .height(72.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        ) {
-                            if (grade == null) {
-                                Text(
-                                    text = state.typedAnswer.ifEmpty { "—" },
-                                    style = TextStyle(
-                                        fontSize = 28.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFeatureSettings = "tnum",
-                                        color = if (state.typedAnswer.isEmpty()) colors.faint else colors.text
-                                    )
-                                )
-                            } else {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp)
+                            ) {
+                                if (grade == null) {
                                     Text(
-                                        text = if (grade.isCorrect) "Correct · ${grade.correctAnswerDisplay}"
-                                        else "Answer: ${grade.correctAnswerDisplay}",
+                                        text = state.typedAnswer.ifEmpty { "—" },
                                         style = TextStyle(
-                                            fontSize = 22.sp,
+                                            fontSize = 30.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             fontFeatureSettings = "tnum",
-                                            color = if (grade.isCorrect) colors.positiveInk else colors.negativeInk
+                                            color = if (state.typedAnswer.isEmpty()) colors.faint else colors.text
                                         )
                                     )
-                                    if (!grade.isCorrect && !grade.gaveUp && grade.userInputNormalized.isNotEmpty()) {
+                                } else {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
-                                            text = "You entered ${grade.userInputNormalized}",
+                                            text = if (grade.isCorrect) "Correct · ${grade.correctAnswerDisplay}"
+                                            else "Answer: ${grade.correctAnswerDisplay}",
                                             style = TextStyle(
-                                                fontSize = 12.sp,
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                                 fontFeatureSettings = "tnum",
-                                                color = colors.negativeInk
+                                                color = if (grade.isCorrect) colors.positiveInk else colors.negativeInk
                                             )
                                         )
+                                        if (!grade.isCorrect && !grade.gaveUp && grade.userInputNormalized.isNotEmpty()) {
+                                            Text(
+                                                text = "You entered ${grade.userInputNormalized}",
+                                                style = TextStyle(
+                                                    fontSize = 12.sp,
+                                                    fontFeatureSettings = "tnum",
+                                                    color = colors.negativeInk
+                                                )
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            if (isReveal && grade != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth(revealCountdown.value)
+                                        .height(3.dp)
+                                        .background(if (grade.isCorrect) colors.positive else colors.negative)
+                                )
                             }
                         }
                     }
@@ -338,10 +434,10 @@ fun SessionScreen(
                         Spacer(Modifier.height(14.dp))
                         OutlinedButton(
                             onClick = { viewModel.openWorkedSolution() },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             border = BorderStroke(1.dp, colors.controlBorder)
                         ) {
-                            Text("View Method (pauses timer)", color = colors.text, fontSize = 14.sp)
+                            Text("View Method (untimed)", color = colors.text, fontSize = 14.sp)
                         }
                     }
                 }
@@ -378,14 +474,14 @@ fun SessionScreen(
                 ) {
                     Text(
                         text = sol?.methodTitle ?: "Worked Method",
-                        style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                        style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.text)
                     )
                     if (question != null) {
                         Text(
                             text = "${question.prompt} = ${sol?.finalAnswer ?: question.correctAnswerDisplay}",
                             style = TextStyle(
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 fontFeatureSettings = "tnum",
                                 color = colors.dataAccent
                             )
@@ -393,7 +489,7 @@ fun SessionScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = colors.surface,
                         border = BorderStroke(1.dp, colors.border),
                         modifier = Modifier.fillMaxWidth()
@@ -428,14 +524,14 @@ fun SessionScreen(
 
                 Button(
                     onClick = { viewModel.continueFromWorkedSolution() },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primaryFill,
                         contentColor = colors.primaryInk
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(56.dp)
                 ) {
                     Text("Next Question", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -457,7 +553,7 @@ fun SessionScreen(
                 Column {
                     Text(
                         text = if (state.isMinimumDay) "Minimum Day Complete" else "Session Complete",
-                        style = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                        style = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.text)
                     )
                     Text(
                         text = "${state.totalCorrect} / ${state.totalQuestions} correct ($pct%) · median $medianStr",
@@ -465,10 +561,9 @@ fun SessionScreen(
                     )
                 }
 
-                // Level changes (adaptive engine output)
                 if (state.levelDecisions.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = colors.surface,
                         border = BorderStroke(1.dp, colors.border),
                         modifier = Modifier.fillMaxWidth()
@@ -484,7 +579,7 @@ fun SessionScreen(
                             state.levelDecisions.forEach { d ->
                                 val promoted = d.newLevel > d.previousLevel
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                     color = if (promoted) colors.positiveBg else colors.negativeBg,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -502,9 +597,8 @@ fun SessionScreen(
                     }
                 }
 
-                // Breakdown table
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = colors.surface,
                     border = BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth()
@@ -560,7 +654,7 @@ fun SessionScreen(
 
                 Button(
                     onClick = onExitToHome,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.primaryFill,
                         contentColor = colors.primaryInk
@@ -575,4 +669,3 @@ fun SessionScreen(
         }
     }
 }
-

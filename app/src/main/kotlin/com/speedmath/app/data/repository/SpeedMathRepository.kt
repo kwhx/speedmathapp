@@ -37,8 +37,8 @@ enum class ThemeMode {
 }
 
 data class AppSettings(
-    val alarmEnabled: Boolean = false,
-    val alarmHour: Int = 7,
+    val alarmEnabled: Boolean = true,
+    val alarmHour: Int = 8,
     val alarmMinute: Int = 0,
     val alarmDaysMask: Int = 0b1111111,
     val snoozedForDate: String? = null,

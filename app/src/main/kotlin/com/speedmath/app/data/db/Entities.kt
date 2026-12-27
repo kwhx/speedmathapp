@@ -80,8 +80,8 @@ data class LevelHistoryEntity(
 @Entity(tableName = "app_settings")
 data class AppSettingsEntity(
     @PrimaryKey val id: Int = 1,
-    val alarmEnabled: Boolean = false,
-    val alarmHour: Int = 7,
+    val alarmEnabled: Boolean = true,
+    val alarmHour: Int = 8,
     val alarmMinute: Int = 0,
     val alarmDaysMask: Int = 0b1111111,
     val snoozedForDate: String? = null,

@@ -7,20 +7,30 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.speedmath.app.data.repository.ThemeMode
 import com.speedmath.app.di.SpeedMathApplication
 import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.app.ui.theme.SpeedMathTheme
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -47,6 +59,7 @@ class AlarmActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -59,6 +72,7 @@ class AlarmActivity : ComponentActivity() {
             val settings by app.container.repository.observeSettings().collectAsState(initial = null)
             SpeedMathTheme(themeMode = settings?.themeMode ?: ThemeMode.SYSTEM) {
                 val colors = LocalSpeedMathColors.current
+                val motion = LocalSpeedMathMotion.current
                 var timeText by remember { mutableStateOf(currentClock()) }
                 val dateText = remember {
                     LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMM"))
@@ -71,6 +85,22 @@ class AlarmActivity : ComponentActivity() {
                     }
                 }
 
+                val pulse = if (motion.reduceMotion) {
+                    1f
+                } else {
+                    val inf = rememberInfiniteTransition(label = "alarmBreath")
+                    val animated by inf.animateFloat(
+                        initialValue = 0.96f,
+                        targetValue = 1.04f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1800),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "ringScale"
+                    )
+                    animated
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -80,30 +110,45 @@ class AlarmActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(shape = CircleShape, color = colors.raised) {
                         Text(
                             text = if (isTest) "Test Alarm" else "Daily SpeedMath",
                             style = TextStyle(
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.muted
+                            ),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(250.dp)
+                                .graphicsLayer {
+                                    scaleX = pulse
+                                    scaleY = pulse
+                                }
+                                .border(1.5.dp, colors.dataAccent.copy(alpha = 0.45f), CircleShape)
+                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = timeText,
+                                style = TextStyle(
+                                    fontSize = 60.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-1.0).sp,
+                                    fontFeatureSettings = "tnum",
+                                    color = colors.text
+                                )
                             )
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = timeText,
-                            style = TextStyle(
-                                fontSize = 56.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                                color = colors.text
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = dateText,
+                                style = TextStyle(fontSize = 15.sp, color = colors.muted)
                             )
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = dateText,
-                            style = TextStyle(fontSize = 16.sp, color = colors.muted)
-                        )
+                        }
                     }
 
                     Column(
@@ -112,7 +157,7 @@ class AlarmActivity : ComponentActivity() {
                     ) {
                         Button(
                             onClick = { handleStart() },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primaryFill,
                                 contentColor = colors.primaryInk
@@ -131,7 +176,7 @@ class AlarmActivity : ComponentActivity() {
                         if (allowSnooze) {
                             OutlinedButton(
                                 onClick = { handleSnooze() },
-                                shape = RoundedCornerShape(8.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(1.dp, colors.controlBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -146,7 +191,7 @@ class AlarmActivity : ComponentActivity() {
                         } else if (isTest) {
                             OutlinedButton(
                                 onClick = { handleDismissOnly() },
-                                shape = RoundedCornerShape(8.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(1.dp, colors.controlBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -214,4 +259,3 @@ class AlarmActivity : ComponentActivity() {
         const val EXTRA_IS_TEST = "extra_is_test"
     }
 }
-

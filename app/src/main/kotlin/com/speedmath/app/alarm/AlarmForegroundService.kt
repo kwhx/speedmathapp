@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.speedmath.app.MainActivity
+import com.speedmath.app.R
 import com.speedmath.app.di.SpeedMathApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -183,13 +184,7 @@ class AlarmForegroundService : Service() {
     }
 
     private fun resolveAlarmAudioUri(): Uri {
-        val rawId = resources.getIdentifier("alarm", "raw", packageName)
-        if (rawId != 0) {
-            return Uri.parse("android.resource://$packageName/$rawId")
-        }
-        return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        return Uri.parse("android.resource://$packageName/${R.raw.alarm}")
     }
 
     private fun stopAlarmAndSelf() {

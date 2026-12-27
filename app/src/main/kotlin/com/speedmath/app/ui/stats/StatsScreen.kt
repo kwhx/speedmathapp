@@ -355,24 +355,55 @@ fun StatsScreen(
                 ModuleRegistry.modules.forEach { mod ->
                     val modAttempts = allAttempts.filter { it.moduleId == mod.id }
                     val lvl = moduleStates[mod.id]?.currentLevel ?: 0
+                    val targetSec = mod.levelSpec(lvl).targetSeconds
                     val accStr = if (modAttempts.isEmpty()) "—"
                     else "${(modAttempts.count { it.isCorrect } * 100) / modAttempts.size}%"
-                    val medStr = if (modAttempts.isEmpty()) "—"
-                    else String.format(Locale.US, "%.1fs", AdaptiveDifficultyEngine.medianLong(modAttempts.map { it.timeTakenMs }) / 1000.0)
+                    val medianSecVal = if (modAttempts.isEmpty()) null
+                    else AdaptiveDifficultyEngine.medianLong(modAttempts.map { it.timeTakenMs }) / 1000.0
+                    val medStr = medianSecVal?.let { String.format(Locale.US, "%.1fs", it) } ?: "—"
 
                     HorizontalDivider(color = colors.rule)
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1.5f)) {
-                            Text(mod.displayName, fontSize = 14.sp, color = colors.text)
-                            Text(mod.levelSpec(lvl).label, fontSize = 12.sp, color = colors.muted)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1.5f)) {
+                                Text(mod.displayName, fontSize = 14.sp, color = colors.text)
+                                Text(
+                                    "${mod.levelSpec(lvl).label} · target ${targetSec}s",
+                                    fontSize = 12.sp,
+                                    color = colors.muted
+                                )
+                            }
+                            Text(accStr, fontSize = 14.sp, color = colors.text, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                            Text(medStr, fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
                         }
-                        Text(accStr, fontSize = 14.sp, color = colors.text, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
-                        Text(medStr, fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+
+                        if (medianSecVal != null) {
+                            val scaleMax = (targetSec * 1.5f).coerceAtLeast(medianSecVal.toFloat() * 1.1f)
+                            val fillFrac = (medianSecVal.toFloat() / scaleMax).coerceIn(0f, 1f)
+                            val targetFrac = (targetSec.toFloat() / scaleMax).coerceIn(0f, 1f)
+                            val barColor = if (medianSecVal <= targetSec) colors.positive else colors.negative
+                            val trackBg = colors.raised
+                            val tickColor = colors.text
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                            ) {
+                                val h = size.height
+                                drawRect(color = trackBg, size = size)
+                                drawRect(color = barColor, size = androidx.compose.ui.geometry.Size(size.width * fillFrac, h))
+                                val tickX = size.width * targetFrac
+                                drawLine(tickColor, Offset(tickX, 0f), Offset(tickX, h), strokeWidth = 1.5.dp.toPx())
+                            }
+                        }
                     }
                 }
             }

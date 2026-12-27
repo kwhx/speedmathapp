@@ -88,8 +88,8 @@ class BackupRepository(
             }.getOrNull()
         } ?: RoutineConfig()
         val backupSettings = BackupSettings(
-            alarmEnabled = settingsEntity?.alarmEnabled ?: false,
-            alarmHour = settingsEntity?.alarmHour ?: 7,
+            alarmEnabled = settingsEntity?.alarmEnabled ?: true,
+            alarmHour = settingsEntity?.alarmHour ?: 8,
             alarmMinute = settingsEntity?.alarmMinute ?: 0,
             alarmDaysMask = settingsEntity?.alarmDaysMask ?: 0b1111111,
             themeMode = settingsEntity?.themeMode ?: "SYSTEM",

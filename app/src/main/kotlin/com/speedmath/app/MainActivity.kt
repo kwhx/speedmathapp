@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
             val settingsState by repo.observeSettings().collectAsState(initial = null)
             LaunchedEffect(Unit) {
                 repo.ensureInitialized()
+                alarmScheduler.rescheduleDailyAlarm()
             }
 
             SpeedMathTheme(themeMode = settingsState?.themeMode ?: ThemeMode.SYSTEM) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -173,7 +174,7 @@ fun PlacementScreen(
                     style = TextStyle(fontSize = 14.sp, color = colors.muted)
                 )
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = colors.surface,
                     border = BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth()
@@ -197,7 +198,7 @@ fun PlacementScreen(
             }
             Button(
                 onClick = onDone,
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primaryFill,
                     contentColor = colors.primaryInk
@@ -269,7 +270,7 @@ fun PlacementScreen(
 
             Spacer(Modifier.height(24.dp))
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = colors.surface,
                 border = BorderStroke(1.5.dp, colors.controlBorder),
                 modifier = Modifier
