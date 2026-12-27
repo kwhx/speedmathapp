@@ -1,13 +1,20 @@
 package com.speedmath.app.ui.settings
 
 import android.app.TimePickerDialog
+import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,12 +22,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speedmath.app.alarm.AlarmScheduler
+import com.speedmath.app.alarm.AlarmSoundCatalog
+import com.speedmath.app.alarm.AttachedAudioEffects
 import com.speedmath.app.data.repository.AppSettings
 import com.speedmath.app.data.repository.BackupRepository
 import com.speedmath.app.data.repository.SpeedMathRepository
@@ -73,6 +87,69 @@ fun SettingsScreen(
     val moduleStates by repository.observeModuleStates().collectAsState(initial = emptyMap())
 
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var previewingKey by remember { mutableStateOf<String?>(null) }
+    val previewHolder = remember {
+        object {
+            var player: MediaPlayer? = null
+            var effects: AttachedAudioEffects? = null
+            var prevVolume: Int? = null
+            fun stop(ctx: Context) {
+                runCatching { effects?.release() }
+                effects = null
+                runCatching {
+                    player?.stop()
+                    player?.release()
+                }
+                player = null
+                prevVolume?.let { prev ->
+                    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0) }
+                }
+                prevVolume = null
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewHolder.stop(context)
+        }
+    }
+
+    fun togglePreview(key: String, uriStr: String?) {
+        if (previewingKey == key) {
+            previewHolder.stop(context)
+            previewingKey = null
+            return
+        }
+        previewHolder.stop(context)
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        previewHolder.prevVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0) }
+
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val uri = AlarmSoundCatalog.resolveUriCandidates(context, uriStr).first()
+        val started = runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(context, uri)
+                setVolume(1.0f, 1.0f)
+                setOnCompletionListener {
+                    previewHolder.stop(context)
+                    previewingKey = null
+                }
+                prepare()
+                previewHolder.effects = AlarmSoundCatalog.attachMaxSpeakerEffects(audioSessionId)
+                start()
+            }
+            previewHolder.player = mp
+        }.isSuccess
+        previewingKey = if (started) key else null
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -98,6 +175,26 @@ fun SettingsScreen(
                 } else {
                     statusNotice = "Restore failed: ${res.exceptionOrNull()?.message}"
                 }
+            }
+        }
+    }
+
+    val alarmSoundLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val label = resolveDisplayName(context, uri) ?: "Custom audio"
+            scope.launch {
+                repository.updateSettings {
+                    it.copy(customAlarmUri = uri.toString(), customAlarmLabel = label)
+                }
+                statusNotice = "Alarm sound updated to $label."
             }
         }
     }
@@ -220,6 +317,117 @@ fun SettingsScreen(
                         }
                     }
                 )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Alarm Sound (Max Boost)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.muted
+                    )
+                    val selectedBundled = AlarmSoundCatalog.selectedBundledKey(settings.customAlarmUri)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.ground,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            AlarmSoundCatalog.bundledSounds.forEachIndexed { idx, sound ->
+                                if (idx > 0) HorizontalDivider(color = colors.rule)
+                                val isSelected = selectedBundled == sound.key
+                                val isPlaying = previewingKey == sound.key
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val uriVal = AlarmSoundCatalog.bundledUriValue(sound.key)
+                                            scope.launch {
+                                                repository.updateSettings {
+                                                    it.copy(
+                                                        customAlarmUri = uriVal,
+                                                        customAlarmLabel = sound.label
+                                                    )
+                                                }
+                                                statusNotice = "Alarm sound set to ${sound.label}."
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .background(
+                                                    if (isSelected) colors.dataAccent else colors.raised,
+                                                    CircleShape
+                                                )
+                                        )
+                                        Text(
+                                            text = sound.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) colors.text else colors.muted
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            togglePreview(sound.key, AlarmSoundCatalog.bundledUriValue(sound.key))
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                            contentDescription = if (isPlaying) "Stop preview" else "Preview ${sound.label}",
+                                            tint = if (isPlaying) colors.dataAccent else colors.muted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val hasExternal = selectedBundled == null && settings.customAlarmUri != null
+                        OutlinedButton(
+                            onClick = { alarmSoundLauncher.launch(arrayOf("audio/*")) },
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, if (hasExternal) colors.dataAccent else colors.controlBorder),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (hasExternal) "Custom: ${settings.customAlarmLabel ?: "Audio"}" else "Pick custom audio file…",
+                                fontSize = 13.sp,
+                                color = colors.text,
+                                maxLines = 1
+                            )
+                        }
+                        if (hasExternal) {
+                            IconButton(
+                                onClick = { togglePreview("external", settings.customAlarmUri) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                val isPlaying = previewingKey == "external"
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                    contentDescription = "Preview custom audio",
+                                    tint = if (isPlaying) colors.dataAccent else colors.text
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -493,5 +701,13 @@ private fun StepperRow(
             Text("+", fontSize = 14.sp, color = colors.text, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
         }
     }
+}
+
+private fun resolveDisplayName(context: android.content.Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
 }
 

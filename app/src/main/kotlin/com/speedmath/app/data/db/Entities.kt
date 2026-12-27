@@ -86,11 +86,13 @@ data class AppSettingsEntity(
     val alarmDaysMask: Int = 0b1111111,
     val snoozedForDate: String? = null,
     val abandonReminderSessionId: Long? = null,
-    val themeMode: String = "SYSTEM",
+    val themeMode: String = "DARK",
     val placementCompleted: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val routineConfigJson: String,
     val autoBackupTreeUri: String? = null,
-    val lastBackupStatus: String? = null
+    val lastBackupStatus: String? = null,
+    val customAlarmUri: String? = null,
+    val customAlarmLabel: String? = null
 )
 

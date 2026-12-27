@@ -289,10 +289,6 @@ fun PlacementScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = { viewModel.submit(gaveUp = true) }) {
-                Text("I don't know", fontSize = 13.sp, color = colors.muted)
-            }
         }
 
         CustomNumericKeypad(

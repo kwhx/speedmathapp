@@ -23,7 +23,7 @@ Follow these architectural rules on every change:
 5. **Alarm Reliability:**
    - Use `AlarmManager.setAlarmClock` for daily, snooze, and test alarms.
    - Keep `BootAndTimeReceiver` handling `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `TIME_SET`, and `TIMEZONE_CHANGED`.
-   - Maintain single 10-minute snooze per day, skip ringing if today's daily session is already completed, and keep the 20-minute abandon reminder.
+   - Skip ringing if today's daily session is already completed, loop the alarm continuously with no snooze until the user taps Start Routine, block returning Home/Back during an active routine until Summary, and keep the 20-minute abandon reminder.
 
 6. **UI & Design Discipline:**
    - Follow `.agents/skills/taste-skill/skills/taste-skill/references/app-screens.md` adapted to Jetpack Compose (`SpeedMathTheme`): flat surfaces with 1px borders, tabular figures (`tnum`), restrained data accent, high contrast in both Light and Dark themes, custom numeric keypad (never system IME), and zero decorative clutter.

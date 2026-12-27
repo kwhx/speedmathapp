@@ -92,7 +92,7 @@ class BackupRepository(
             alarmHour = settingsEntity?.alarmHour ?: 8,
             alarmMinute = settingsEntity?.alarmMinute ?: 0,
             alarmDaysMask = settingsEntity?.alarmDaysMask ?: 0b1111111,
-            themeMode = settingsEntity?.themeMode ?: "SYSTEM",
+            themeMode = settingsEntity?.themeMode ?: "DARK",
             placementCompleted = settingsEntity?.placementCompleted ?: false,
             routineConfig = config
         )
@@ -197,7 +197,9 @@ class BackupRepository(
                             bundle.settings.routineConfig
                         ),
                         autoBackupTreeUri = currentSettings?.autoBackupTreeUri,
-                        lastBackupStatus = "Restored from backup"
+                        lastBackupStatus = "Restored from backup",
+                        customAlarmUri = currentSettings?.customAlarmUri,
+                        customAlarmLabel = currentSettings?.customAlarmLabel
                     )
                 )
             }

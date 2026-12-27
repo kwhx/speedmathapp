@@ -208,7 +208,7 @@ private fun isAnimatorReduced(context: Context): Boolean {
 
 @Composable
 fun SpeedMathTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.DARK,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current

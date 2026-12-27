@@ -3,9 +3,12 @@ package com.speedmath.app.alarm
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.RepeatMode
@@ -13,7 +16,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speedmath.app.data.repository.ThemeMode
@@ -64,13 +66,15 @@ class AlarmActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val allowSnooze = intent.getBooleanExtra(EXTRA_ALLOW_SNOOZE, true)
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
         val app = application as SpeedMathApplication
 
         setContent {
+            // Back button cannot dismiss or silence the alarm
+            BackHandler(enabled = true) {}
+
             val settings by app.container.repository.observeSettings().collectAsState(initial = null)
-            SpeedMathTheme(themeMode = settings?.themeMode ?: ThemeMode.SYSTEM) {
+            SpeedMathTheme(themeMode = settings?.themeMode ?: ThemeMode.DARK) {
                 val colors = LocalSpeedMathColors.current
                 val motion = LocalSpeedMathMotion.current
                 var timeText by remember { mutableStateOf(currentClock()) }
@@ -153,8 +157,13 @@ class AlarmActivity : ComponentActivity() {
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Text(
+                            text = "Alarm continues until you start today's routine.",
+                            style = TextStyle(fontSize = 13.sp, color = colors.muted, textAlign = TextAlign.Center)
+                        )
                         Button(
                             onClick = { handleStart() },
                             shape = CircleShape,
@@ -172,41 +181,25 @@ class AlarmActivity : ComponentActivity() {
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-
-                        if (allowSnooze) {
-                            OutlinedButton(
-                                onClick = { handleSnooze() },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, colors.controlBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                            ) {
-                                Text(
-                                    text = "Snooze 10 min (once)",
-                                    fontSize = 15.sp,
-                                    color = colors.text
-                                )
-                            }
-                        } else if (isTest) {
-                            OutlinedButton(
-                                onClick = { handleDismissOnly() },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, colors.controlBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                            ) {
-                                Text(
-                                    text = "Dismiss Test",
-                                    fontSize = 15.sp,
-                                    color = colors.text
-                                )
-                            }
-                        }
                     }
                 }
             }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_VOLUME_UP -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0) }
+                }
+                true
+            }
+            else -> super.dispatchKeyEvent(event)
         }
     }
 
@@ -233,29 +226,10 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private fun handleSnooze() {
-        startService(
-            Intent(this, AlarmForegroundService::class.java).apply {
-                action = AlarmForegroundService.ACTION_SNOOZE
-            }
-        )
-        finish()
-    }
-
-    private fun handleDismissOnly() {
-        startService(
-            Intent(this, AlarmForegroundService::class.java).apply {
-                action = AlarmForegroundService.ACTION_DISMISS
-            }
-        )
-        finish()
-    }
-
     private fun currentClock(): String =
         LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
 
     companion object {
-        const val EXTRA_ALLOW_SNOOZE = "extra_allow_snooze"
         const val EXTRA_IS_TEST = "extra_is_test"
     }
 }

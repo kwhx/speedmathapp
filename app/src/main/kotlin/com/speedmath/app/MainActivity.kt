@@ -22,9 +22,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.speedmath.app.data.db.SessionEntity
 import com.speedmath.app.data.repository.AppSettings
 import com.speedmath.app.data.repository.ThemeMode
 import com.speedmath.app.di.SpeedMathApplication
+import com.speedmath.domain.model.SessionMode
 import com.speedmath.app.ui.grid.GridDrillScreen
 import com.speedmath.app.ui.grid.GridDrillViewModel
 import com.speedmath.app.ui.home.HomeScreen
@@ -66,16 +68,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settingsState by repo.observeSettings().collectAsState(initial = null)
+            var initialActiveSession by androidx.compose.runtime.remember { mutableStateOf<SessionEntity?>(null) }
+            var activeSessionChecked by androidx.compose.runtime.remember { mutableStateOf(false) }
+
             LaunchedEffect(Unit) {
                 repo.ensureInitialized()
+                initialActiveSession = repo.getActiveTodaySession()
                 alarmScheduler.rescheduleDailyAlarm()
+                activeSessionChecked = true
             }
 
-            SpeedMathTheme(themeMode = settingsState?.themeMode ?: ThemeMode.SYSTEM) {
+            SpeedMathTheme(themeMode = settingsState?.themeMode ?: ThemeMode.DARK) {
                 val loadedSettings: AppSettings? = settingsState
                 val colors = LocalSpeedMathColors.current
 
-                if (loadedSettings == null) {
+                if (loadedSettings == null || !activeSessionChecked) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -86,12 +93,12 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     val navController = rememberNavController()
-                    val startDestination = if (openSessionTrigger) {
-                        Routes.session(false)
-                    } else if (!loadedSettings.onboardingCompleted) {
-                        Routes.ONBOARDING
-                    } else {
-                        Routes.HOME
+                    val runningSession = initialActiveSession
+                    val startDestination = when {
+                        openSessionTrigger -> Routes.session(runningSession?.mode == SessionMode.MINIMUM)
+                        runningSession != null -> Routes.session(runningSession.mode == SessionMode.MINIMUM)
+                        !loadedSettings.onboardingCompleted -> Routes.ONBOARDING
+                        else -> Routes.HOME
                     }
 
                     LaunchedEffect(openSessionTrigger) {

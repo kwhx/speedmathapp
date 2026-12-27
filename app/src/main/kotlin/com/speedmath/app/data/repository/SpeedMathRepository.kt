@@ -43,12 +43,14 @@ data class AppSettings(
     val alarmDaysMask: Int = 0b1111111,
     val snoozedForDate: String? = null,
     val abandonReminderSessionId: Long? = null,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val placementCompleted: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val routineConfig: RoutineConfig = RoutineConfig(),
     val autoBackupTreeUri: String? = null,
-    val lastBackupStatus: String? = null
+    val lastBackupStatus: String? = null,
+    val customAlarmUri: String? = null,
+    val customAlarmLabel: String? = null
 )
 
 class SpeedMathRepository(
@@ -126,6 +128,9 @@ class SpeedMathRepository(
 
     fun observeActiveTodaySession(): Flow<SessionEntity?> =
         sessionDao.observeActiveDailySession(LocalDate.now().toString())
+
+    suspend fun getActiveTodaySession(): SessionEntity? =
+        sessionDao.getActiveDailySession(LocalDate.now().toString())
 
     fun observeAllValidAttempts(): Flow<List<AttemptEntity>> =
         attemptDao.observeAllValid()
@@ -423,7 +428,7 @@ class SpeedMathRepository(
         val config = runCatching {
             json.decodeFromString(RoutineConfig.serializer(), routineConfigJson)
         }.getOrElse { RoutineConfig() }
-        val theme = runCatching { ThemeMode.valueOf(themeMode) }.getOrElse { ThemeMode.SYSTEM }
+        val theme = runCatching { ThemeMode.valueOf(themeMode) }.getOrElse { ThemeMode.DARK }
         return AppSettings(
             alarmEnabled = alarmEnabled,
             alarmHour = alarmHour,
@@ -436,7 +441,9 @@ class SpeedMathRepository(
             onboardingCompleted = onboardingCompleted,
             routineConfig = config,
             autoBackupTreeUri = autoBackupTreeUri,
-            lastBackupStatus = lastBackupStatus
+            lastBackupStatus = lastBackupStatus,
+            customAlarmUri = customAlarmUri,
+            customAlarmLabel = customAlarmLabel
         )
     }
 
@@ -453,7 +460,9 @@ class SpeedMathRepository(
         onboardingCompleted = onboardingCompleted,
         routineConfigJson = json.encodeToString(RoutineConfig.serializer(), routineConfig),
         autoBackupTreeUri = autoBackupTreeUri,
-        lastBackupStatus = lastBackupStatus
+        lastBackupStatus = lastBackupStatus,
+        customAlarmUri = customAlarmUri,
+        customAlarmLabel = customAlarmLabel
     )
 }
 

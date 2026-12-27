@@ -80,12 +80,8 @@ fun SessionScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // No going back mid-question; allow exiting cleanly only from summary or module intro
-    BackHandler(enabled = state.stage != SessionStage.SUMMARY) {
-        if (state.stage == SessionStage.MODULE_INTRO) {
-            onExitToHome()
-        }
-    }
+    // Strict lock: no going back or returning to Home until the routine reaches Summary
+    BackHandler(enabled = state.stage != SessionStage.SUMMARY) {}
 
     when (state.stage) {
         SessionStage.LOADING -> {
@@ -112,7 +108,7 @@ fun SessionScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(shape = CircleShape, color = colors.raised) {
@@ -121,9 +117,6 @@ fun SessionScreen(
                             style = TextStyle(fontSize = 12.sp, color = colors.muted, fontFeatureSettings = "tnum"),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
-                    }
-                    TextButton(onClick = onExitToHome) {
-                        Text("Pause", color = colors.muted)
                     }
                 }
 
@@ -264,11 +257,6 @@ fun SessionScreen(
                                     ),
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
-                            }
-                            if (!isReveal) {
-                                TextButton(onClick = { viewModel.submitAnswer(gaveUp = true) }) {
-                                    Text("I don't know", fontSize = 13.sp, color = colors.muted)
-                                }
                             }
                         }
                     }

@@ -226,6 +226,14 @@ fun OnboardingScreen(
                             .onFailure { context.startActivity(DeviceCompatibilityHelper.buildAppBatterySettingsIntent(context)) }
                     }
                 )
+                HorizontalDivider(color = colors.rule)
+                PermissionRow(
+                    title = "Max alarm volume / DND override",
+                    granted = readiness.dndOverrideGranted,
+                    onFix = {
+                        runCatching { context.startActivity(DeviceCompatibilityHelper.buildDndPolicySettingsIntent()) }
+                    }
+                )
 
                 if (readiness.isAggressiveOem) {
                     HorizontalDivider(color = colors.rule)

@@ -51,10 +51,36 @@ class DatabaseAndBackupTest {
     }
 
     @Test
-    fun schemaVersion1ValidatesCleanly() {
-        val sqliteDb = migrationHelper.createDatabase("migration-test-db", 1)
-        assertTrue(sqliteDb.isOpen)
-        sqliteDb.close()
+    fun migrate1To2PreservesExistingSettingsAndAddsAlarmSoundColumns() {
+        val dbName = "migration-1-2-test"
+        migrationHelper.createDatabase(dbName, 1).apply {
+            execSQL(
+                """
+                INSERT INTO app_settings (
+                    id, alarmEnabled, alarmHour, alarmMinute, alarmDaysMask,
+                    snoozedForDate, abandonReminderSessionId, themeMode,
+                    placementCompleted, onboardingCompleted, routineConfigJson,
+                    autoBackupTreeUri, lastBackupStatus
+                ) VALUES (1, 1, 8, 0, 127, NULL, NULL, 'DARK', 1, 1, '{}', NULL, NULL)
+                """.trimIndent()
+            )
+            close()
+        }
+
+        val migrated = migrationHelper.runMigrationsAndValidate(
+            dbName,
+            2,
+            true,
+            SpeedMathDatabase.MIGRATION_1_2
+        )
+        migrated.query("SELECT alarmHour, themeMode, customAlarmUri, customAlarmLabel FROM app_settings WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(8, c.getInt(0))
+            assertEquals("DARK", c.getString(1))
+            assertTrue(c.isNull(2))
+            assertTrue(c.isNull(3))
+        }
+        migrated.close()
     }
 
     @Test

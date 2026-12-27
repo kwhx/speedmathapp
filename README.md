@@ -2,6 +2,10 @@
 
 Offline Android daily mental-maths alarm & CAT calculation trainer.
 
+- [User Manual & Product Guide](docs/USER_MANUAL.md)
+- [Adding a New Module](docs/ADDING_A_MODULE.md)
+- [Engineering Rules](AGENTS.md)
+
 ## Build & Install
 
 Requirements:

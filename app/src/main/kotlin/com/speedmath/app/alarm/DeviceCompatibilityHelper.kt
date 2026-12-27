@@ -21,13 +21,18 @@ data class DeviceAlarmReadiness(
     val exactAlarmAllowed: Boolean,
     val fullScreenIntentAllowed: Boolean,
     val batteryOptimizationIgnored: Boolean,
+    val dndOverrideGranted: Boolean,
     val isAggressiveOem: Boolean,
     val oemGuidanceTitle: String?,
     val oemGuidanceSteps: List<String>,
     val hasOemAutoStartActivity: Boolean
 ) {
     val allCoreReady: Boolean
-        get() = notificationsGranted && exactAlarmAllowed && fullScreenIntentAllowed && batteryOptimizationIgnored
+        get() = notificationsGranted &&
+            exactAlarmAllowed &&
+            fullScreenIntentAllowed &&
+            batteryOptimizationIgnored &&
+            dndOverrideGranted
 }
 
 object DeviceCompatibilityHelper {
@@ -76,6 +81,7 @@ object DeviceCompatibilityHelper {
 
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val batteryIgnored = powerManager.isIgnoringBatteryOptimizations(context.packageName)
+        val dndOverrideGranted = notificationManager.isNotificationPolicyAccessGranted
 
         val autoStartIntent = findAutoStartIntent(context)
         val isAggressive = lowerMfg.contains("asus") ||
@@ -109,6 +115,7 @@ object DeviceCompatibilityHelper {
             exactAlarmAllowed = exactAlarmAllowed,
             fullScreenIntentAllowed = fullScreenIntentAllowed,
             batteryOptimizationIgnored = batteryIgnored,
+            dndOverrideGranted = dndOverrideGranted,
             isAggressiveOem = isAggressive,
             oemGuidanceTitle = title,
             oemGuidanceSteps = steps,
@@ -146,6 +153,10 @@ object DeviceCompatibilityHelper {
         } else {
             buildAppBatterySettingsIntent(context)
         }
+    }
+
+    fun buildDndPolicySettingsIntent(): Intent {
+        return Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
     }
 
     fun findAutoStartIntent(context: Context): Intent? {
