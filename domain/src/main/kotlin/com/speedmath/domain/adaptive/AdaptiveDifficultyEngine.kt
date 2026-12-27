@@ -121,7 +121,7 @@ object AdaptiveDifficultyEngine {
         )
     }
 
-    internal fun medianLong(values: List<Long>): Long {
+    fun medianLong(values: List<Long>): Long {
         require(values.isNotEmpty())
         val sorted = values.sorted()
         val mid = sorted.size / 2

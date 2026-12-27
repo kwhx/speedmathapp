@@ -1,0 +1,482 @@
+package com.speedmath.app.ui.stats
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.speedmath.app.data.repository.SpeedMathRepository
+import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.domain.adaptive.AdaptiveDifficultyEngine
+import com.speedmath.domain.model.ModuleIds
+import com.speedmath.domain.model.ModuleKind
+import com.speedmath.domain.model.SessionMode
+import com.speedmath.domain.modules.ModuleRegistry
+import com.speedmath.domain.session.StreakSummary
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private data class DailyPoint(
+    val date: LocalDate,
+    val accuracyPct: Double,
+    val medianSec: Double
+)
+
+private data class WeakFactItem(
+    val label: String,
+    val accuracyPct: Int,
+    val medianSec: Double,
+    val attempts: Int
+)
+
+@Composable
+fun StatsScreen(
+    repository: SpeedMathRepository,
+    onBack: () -> Unit
+) {
+    val colors = LocalSpeedMathColors.current
+    val streak by repository.observeStreakSummary().collectAsState(
+        initial = StreakSummary(0, 0, false, null, 0, 0)
+    )
+    val completedSessions by repository.observeCompletedSessions().collectAsState(initial = emptyList())
+    val allAttempts by repository.observeAllValidAttempts().collectAsState(initial = emptyList())
+    val moduleStates by repository.observeModuleStates().collectAsState(initial = emptyMap())
+    val levelHistory by repository.observeLevelHistory().collectAsState(initial = emptyList())
+
+    var trendMetric by remember { mutableIntStateOf(0) } // 0 = Accuracy %, 1 = Median Speed (s)
+
+    val dayModeMap = remember(completedSessions) {
+        val map = mutableMapOf<LocalDate, SessionMode>()
+        completedSessions.forEach { s ->
+            runCatching { LocalDate.parse(s.localDate) }.getOrNull()?.let { d ->
+                val cur = map[d]
+                if (cur == null || s.mode == SessionMode.FULL) map[d] = s.mode
+            }
+        }
+        map
+    }
+
+    val trendPoints = remember(allAttempts) {
+        allAttempts.groupBy { it.localDate }
+            .entries
+            .mapNotNull { (dateStr, list) ->
+                val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return@mapNotNull null
+                val acc = (list.count { it.isCorrect } * 100.0) / list.size
+                val med = AdaptiveDifficultyEngine.medianLong(list.map { it.timeTakenMs }) / 1000.0
+                DailyPoint(d, acc, med)
+            }
+            .sortedBy { it.date }
+            .takeLast(14)
+    }
+
+    val weakFacts = remember(allAttempts) {
+        allAttempts
+            .filter { it.moduleId == ModuleIds.SQUARES_RECALL || it.moduleId == ModuleIds.CUBES_RECALL }
+            .groupBy { it.moduleId to it.questionDisplay }
+            .map { (key, list) ->
+                val acc = (list.count { it.isCorrect } * 100) / list.size
+                val med = AdaptiveDifficultyEngine.medianLong(list.map { it.timeTakenMs }) / 1000.0
+                val modShort = ModuleRegistry.find(key.first)?.shortName ?: key.first
+                WeakFactItem("$modShort · ${key.second}", acc, med, list.size)
+            }
+            .sortedWith(compareBy<WeakFactItem> { it.accuracyPct }.thenByDescending { it.medianSec })
+            .take(8)
+    }
+
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("d MMM") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.ground)
+            .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.text)
+            }
+            Text(
+                text = "Stats",
+                style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+            )
+        }
+
+        // Streak & days KPI strip
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatCell("Streak", "${streak.currentStreak}d", Modifier.weight(1f))
+                VerticalDivider(modifier = Modifier.height(34.dp), color = colors.rule)
+                StatCell("Best", "${streak.longestStreak}d", Modifier.weight(1f))
+                VerticalDivider(modifier = Modifier.height(34.dp), color = colors.rule)
+                StatCell("Full", "${streak.totalFullDays}", Modifier.weight(1f))
+                VerticalDivider(modifier = Modifier.height(34.dp), color = colors.rule)
+                StatCell("Minimum", "${streak.totalMinimumDays}", Modifier.weight(1f))
+            }
+        }
+
+        // 35-day Completion Calendar
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Last 35 days", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LegendSwatch(color = colors.dataAccent, outlineOnly = false, label = "Full")
+                        LegendSwatch(color = colors.dataAccent, outlineOnly = true, label = "Min")
+                    }
+                }
+                val today = LocalDate.now()
+                val startDay = today.minusDays(34)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (week in 0 until 5) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (dow in 0 until 7) {
+                                val d = startDay.plusDays((week * 7 + dow).toLong())
+                                val mode = dayModeMap[d]
+                                val isToday = d == today
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = when (mode) {
+                                        SessionMode.FULL -> colors.dataAccent
+                                        SessionMode.MINIMUM -> colors.dataAccent.copy(alpha = 0.18f)
+                                        else -> colors.ground
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isToday) 1.5.dp else 1.dp,
+                                        color = when {
+                                            mode == SessionMode.MINIMUM -> colors.dataAccent
+                                            isToday -> colors.text
+                                            else -> colors.rule
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1.2f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = d.dayOfMonth.toString(),
+                                            fontSize = 11.sp,
+                                            color = when (mode) {
+                                                SessionMode.FULL -> colors.primaryInk
+                                                SessionMode.MINIMUM -> colors.text
+                                                else -> colors.faint
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Accuracy & Speed Trend Chart
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Daily Trend", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                    Row(
+                        modifier = Modifier
+                            .background(colors.raised, RoundedCornerShape(6.dp))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        TrendTab("Accuracy", selected = trendMetric == 0) { trendMetric = 0 }
+                        TrendTab("Speed", selected = trendMetric == 1) { trendMetric = 1 }
+                    }
+                }
+
+                if (trendPoints.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Complete your first session to see trends.", fontSize = 13.sp, color = colors.muted)
+                    }
+                } else {
+                    val values = trendPoints.map { if (trendMetric == 0) it.accuracyPct else it.medianSec }
+                    val minVal = if (trendMetric == 0) 0.0 else 0.0
+                    val maxVal = if (trendMetric == 0) 100.0 else (values.maxOrNull()?.coerceAtLeast(5.0)?.times(1.2) ?: 30.0)
+                    val unit = if (trendMetric == 0) "%" else "s"
+
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .height(140.dp)
+                                .padding(end = 8.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("${maxVal.toInt()}$unit", fontSize = 11.sp, color = colors.faint)
+                            Text("${((maxVal + minVal) / 2).toInt()}$unit", fontSize = 11.sp, color = colors.faint)
+                            Text("${minVal.toInt()}$unit", fontSize = 11.sp, color = colors.faint)
+                        }
+                        val lineColor = colors.dataAccent
+                        val gridColor = colors.gridLine
+                        Canvas(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(140.dp)
+                        ) {
+                            // 3 horizontal gridlines, no y-axis line
+                            listOf(0f, 0.5f, 1f).forEach { frac ->
+                                val y = size.height * frac
+                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                            }
+                            if (values.size == 1) {
+                                val y = size.height * (1f - ((values[0] - minVal) / (maxVal - minVal)).toFloat().coerceIn(0f, 1f))
+                                drawCircle(lineColor, radius = 4.dp.toPx(), center = Offset(size.width / 2f, y))
+                            } else {
+                                val path = Path()
+                                values.forEachIndexed { idx, v ->
+                                    val x = size.width * (idx.toFloat() / (values.size - 1))
+                                    val norm = ((v - minVal) / (maxVal - minVal)).toFloat().coerceIn(0f, 1f)
+                                    val y = size.height * (1f - norm)
+                                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                }
+                                drawPath(path, color = lineColor, style = Stroke(width = 2.dp.toPx()))
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 32.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(trendPoints.first().date.format(dateFormatter), fontSize = 11.sp, color = colors.faint)
+                        Text(trendPoints.last().date.format(dateFormatter), fontSize = 11.sp, color = colors.faint)
+                    }
+                }
+            }
+        }
+
+        // Per-module breakdown table
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("Module", fontSize = 12.sp, color = colors.faint, modifier = Modifier.weight(1.5f))
+                    Text("Accuracy", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                    Text("Median", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                }
+                ModuleRegistry.modules.forEach { mod ->
+                    val modAttempts = allAttempts.filter { it.moduleId == mod.id }
+                    val lvl = moduleStates[mod.id]?.currentLevel ?: 0
+                    val accStr = if (modAttempts.isEmpty()) "—"
+                    else "${(modAttempts.count { it.isCorrect } * 100) / modAttempts.size}%"
+                    val medStr = if (modAttempts.isEmpty()) "—"
+                    else String.format(Locale.US, "%.1fs", AdaptiveDifficultyEngine.medianLong(modAttempts.map { it.timeTakenMs }) / 1000.0)
+
+                    HorizontalDivider(color = colors.rule)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1.5f)) {
+                            Text(mod.displayName, fontSize = 14.sp, color = colors.text)
+                            Text(mod.levelSpec(lvl).label, fontSize = 12.sp, color = colors.muted)
+                        }
+                        Text(accStr, fontSize = 14.sp, color = colors.text, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                        Text(medStr, fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                    }
+                }
+            }
+        }
+
+        // Weakest facts (Recall modules)
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Weakest Recall Facts", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                if (weakFacts.isEmpty()) {
+                    Text("No recall attempts yet.", fontSize = 13.sp, color = colors.muted)
+                } else {
+                    weakFacts.forEachIndexed { idx, item ->
+                        if (idx > 0) HorizontalDivider(color = colors.rule)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(item.label, fontSize = 14.sp, color = colors.text)
+                            Text(
+                                text = "${item.accuracyPct}% · ${String.format(Locale.US, "%.1fs", item.medianSec)} (${item.attempts})",
+                                fontSize = 13.sp,
+                                color = if (item.accuracyPct < 70) colors.negative else colors.muted
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Level history
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Level History", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                if (levelHistory.isEmpty()) {
+                    Text("No level changes yet.", fontSize = 13.sp, color = colors.muted)
+                } else {
+                    levelHistory.take(20).forEachIndexed { idx, h ->
+                        if (idx > 0) HorizontalDivider(color = colors.rule)
+                        val dateStr = Instant.ofEpochMilli(h.timestampMs)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .format(dateFormatter)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(h.reason, fontSize = 13.sp, color = colors.text)
+                            Text(dateStr, fontSize = 11.sp, color = colors.faint)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    val colors = LocalSpeedMathColors.current
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, fontSize = 12.sp, color = colors.faint)
+        Spacer(Modifier.height(4.dp))
+        Text(value, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+    }
+}
+
+@Composable
+private fun LegendSwatch(color: androidx.compose.ui.graphics.Color, outlineOnly: Boolean, label: String) {
+    val colors = LocalSpeedMathColors.current
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = RoundedCornerShape(3.dp),
+            color = if (outlineOnly) color.copy(alpha = 0.18f) else color,
+            border = if (outlineOnly) BorderStroke(1.dp, color) else null,
+            modifier = Modifier.size(12.dp)
+        ) {}
+        Text(label, fontSize = 11.sp, color = colors.muted)
+    }
+}
+
+@Composable
+private fun TrendTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalSpeedMathColors.current
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = if (selected) colors.surface else colors.raised,
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) colors.text else colors.muted,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
