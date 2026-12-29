@@ -363,10 +363,15 @@ private fun PermissionRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, fontSize = 14.sp, color = colors.text)
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            color = colors.text,
+            modifier = Modifier.weight(1f)
+        )
         if (granted) {
             Surface(shape = RoundedCornerShape(4.dp), color = colors.positiveBg) {
                 Text(
@@ -382,7 +387,7 @@ private fun PermissionRow(
                 shape = RoundedCornerShape(6.dp),
                 border = BorderStroke(1.dp, colors.controlBorder)
             ) {
-                Text("Allow", fontSize = 12.sp, color = colors.text)
+                Text("Allow", fontSize = 12.sp, color = colors.text, maxLines = 1, softWrap = false)
             }
         }
     }

@@ -1,9 +1,12 @@
 package com.speedmath.app.ui.stats
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,9 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speedmath.app.data.repository.SpeedMathRepository
 import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.domain.adaptive.AdaptiveDifficultyEngine
 import com.speedmath.domain.model.ModuleIds
-import com.speedmath.domain.model.ModuleKind
 import com.speedmath.domain.model.SessionMode
 import com.speedmath.domain.modules.ModuleRegistry
 import com.speedmath.domain.session.StreakSummary
@@ -60,6 +64,7 @@ import java.util.Locale
 private data class DailyPoint(
     val date: LocalDate,
     val accuracyPct: Double,
+    val avgSec: Double,
     val medianSec: Double
 )
 
@@ -76,15 +81,19 @@ fun StatsScreen(
     onBack: () -> Unit
 ) {
     val colors = LocalSpeedMathColors.current
+    val motion = LocalSpeedMathMotion.current
     val streak by repository.observeStreakSummary().collectAsState(
         initial = StreakSummary(0, 0, false, null, 0, 0)
     )
     val completedSessions by repository.observeCompletedSessions().collectAsState(initial = emptyList())
     val allAttempts by repository.observeAllValidAttempts().collectAsState(initial = emptyList())
+    val dailyMetrics by repository.observeDailyModuleMetrics().collectAsState(initial = emptyList())
     val moduleStates by repository.observeModuleStates().collectAsState(initial = emptyMap())
     val levelHistory by repository.observeLevelHistory().collectAsState(initial = emptyList())
 
-    var trendMetric by remember { mutableIntStateOf(0) } // 0 = Accuracy %, 1 = Median Speed (s)
+    // 0 = Avg (s), 1 = Accuracy (%), 2 = Median (s)
+    var trendMetric by remember { mutableIntStateOf(0) }
+    var selectedModuleId by remember { mutableStateOf<String?>(null) }
 
     val dayModeMap = remember(completedSessions) {
         val map = mutableMapOf<LocalDate, SessionMode>()
@@ -97,17 +106,35 @@ fun StatsScreen(
         map
     }
 
-    val trendPoints = remember(allAttempts) {
-        allAttempts.groupBy { it.localDate }
+    val trendPoints = remember(dailyMetrics, selectedModuleId) {
+        val filtered = if (selectedModuleId == null) {
+            dailyMetrics
+        } else {
+            dailyMetrics.filter { it.moduleId == selectedModuleId }
+        }
+        filtered.groupBy { it.localDate }
             .entries
             .mapNotNull { (dateStr, list) ->
                 val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return@mapNotNull null
-                val acc = (list.count { it.isCorrect } * 100.0) / list.size
-                val med = AdaptiveDifficultyEngine.medianLong(list.map { it.timeTakenMs }) / 1000.0
-                DailyPoint(d, acc, med)
+                val totalAttempts = list.sumOf { it.attemptCount }
+                if (totalAttempts <= 0) return@mapNotNull null
+                val totalCorrect = list.sumOf { it.correctCount }
+                val totalTime = list.sumOf { it.totalTimeMs }
+                val acc = (totalCorrect * 100.0) / totalAttempts
+                val avgSec = (totalTime.toDouble() / totalAttempts) / 1000.0
+                val medSec = AdaptiveDifficultyEngine.medianLong(list.map { it.medianTimeMs }) / 1000.0
+                DailyPoint(d, acc, avgSec, medSec)
             }
             .sortedBy { it.date }
             .takeLast(14)
+    }
+
+    val todayStr = remember { LocalDate.now().toString() }
+    val todayMetricsByModule = remember(dailyMetrics, todayStr) {
+        dailyMetrics.filter { it.localDate == todayStr }.associateBy { it.moduleId }
+    }
+    val dailyMetricsByModule = remember(dailyMetrics) {
+        dailyMetrics.groupBy { it.moduleId }
     }
 
     val weakFacts = remember(allAttempts) {
@@ -150,7 +177,7 @@ fun StatsScreen(
 
         // Streak & days KPI strip
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -173,7 +200,7 @@ fun StatsScreen(
 
         // 35-day Completion Calendar
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -190,7 +217,7 @@ fun StatsScreen(
                     Text("Last 35 days", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         LegendSwatch(color = colors.dataAccent, outlineOnly = false, label = "Full")
-                        LegendSwatch(color = colors.dataAccent, outlineOnly = true, label = "Min")
+                        LegendSwatch(color = colors.dataAccent, outlineOnly = true, label = "Minimum")
                     }
                 }
                 val today = LocalDate.now()
@@ -243,9 +270,9 @@ fun StatsScreen(
             }
         }
 
-        // Accuracy & Speed Trend Chart
+        // Daily Average Speed / Accuracy / Median Trend Chart
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -254,20 +281,40 @@ fun StatsScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text("Daily Trend", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.raised, RoundedCornerShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text("Daily Trend", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
-                    Row(
-                        modifier = Modifier
-                            .background(colors.raised, RoundedCornerShape(6.dp))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        TrendTab("Accuracy", selected = trendMetric == 0) { trendMetric = 0 }
-                        TrendTab("Speed", selected = trendMetric == 1) { trendMetric = 1 }
+                    TrendTab("Average (s)", selected = trendMetric == 0, modifier = Modifier.weight(1f)) {
+                        trendMetric = 0
+                    }
+                    TrendTab("Accuracy (%)", selected = trendMetric == 1, modifier = Modifier.weight(1f)) {
+                        trendMetric = 1
+                    }
+                    TrendTab("Median (s)", selected = trendMetric == 2, modifier = Modifier.weight(1f)) {
+                        trendMetric = 2
+                    }
+                }
+
+                // Module filter row for per-module daily average trend
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ModuleFilterChip("All Modules", selected = selectedModuleId == null) {
+                        selectedModuleId = null
+                    }
+                    ModuleRegistry.modules.forEach { mod ->
+                        ModuleFilterChip(mod.shortName, selected = selectedModuleId == mod.id) {
+                            selectedModuleId = mod.id
+                        }
                     }
                 }
 
@@ -275,16 +322,27 @@ fun StatsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(120.dp),
+                            .height(110.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Complete your first session to see trends.", fontSize = 13.sp, color = colors.muted)
+                        Text(
+                            text = "Complete questions in a session to see daily trends.",
+                            fontSize = 13.sp,
+                            color = colors.muted
+                        )
                     }
                 } else {
-                    val values = trendPoints.map { if (trendMetric == 0) it.accuracyPct else it.medianSec }
-                    val minVal = if (trendMetric == 0) 0.0 else 0.0
-                    val maxVal = if (trendMetric == 0) 100.0 else (values.maxOrNull()?.coerceAtLeast(5.0)?.times(1.2) ?: 30.0)
-                    val unit = if (trendMetric == 0) "%" else "s"
+                    val values = trendPoints.map {
+                        when (trendMetric) {
+                            0 -> it.avgSec
+                            1 -> it.accuracyPct
+                            else -> it.medianSec
+                        }
+                    }
+                    val minVal = 0.0
+                    val maxVal = if (trendMetric == 1) 100.0
+                    else (values.maxOrNull()?.coerceAtLeast(5.0)?.times(1.2) ?: 30.0)
+                    val unit = if (trendMetric == 1) "%" else "s"
 
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -304,7 +362,6 @@ fun StatsScreen(
                                 .weight(1f)
                                 .height(140.dp)
                         ) {
-                            // 3 horizontal gridlines, no y-axis line
                             listOf(0f, 0.5f, 1f).forEach { frac ->
                                 val y = size.height * frac
                                 drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
@@ -325,19 +382,26 @@ fun StatsScreen(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 32.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 32.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(trendPoints.first().date.format(dateFormatter), fontSize = 11.sp, color = colors.faint)
+                        Text(
+                            text = "Latest: ${String.format(Locale.US, "%.1f", values.last())}$unit",
+                            fontSize = 11.sp,
+                            color = colors.dataAccent
+                        )
                         Text(trendPoints.last().date.format(dateFormatter), fontSize = 11.sp, color = colors.faint)
                     }
                 }
             }
         }
 
-        // Per-module breakdown table
+        // Per-module breakdown table (3 clean non-wrapping columns: Module | Today Avg | All Avg)
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -346,21 +410,28 @@ fun StatsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Module", fontSize = 12.sp, color = colors.faint, modifier = Modifier.weight(1.5f))
-                    Text("Accuracy", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
-                    Text("Median", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                    Text("Module", fontSize = 12.sp, color = colors.faint, maxLines = 1, modifier = Modifier.weight(1.5f))
+                    Text("Today Avg", fontSize = 12.sp, color = colors.faint, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                    Text("All Avg", fontSize = 12.sp, color = colors.faint, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                 }
                 ModuleRegistry.modules.forEach { mod ->
-                    val modAttempts = allAttempts.filter { it.moduleId == mod.id }
+                    val modDaily = dailyMetricsByModule[mod.id].orEmpty()
+                    val todayMetric = todayMetricsByModule[mod.id]
                     val lvl = moduleStates[mod.id]?.currentLevel ?: 0
                     val targetSec = mod.levelSpec(lvl).targetSeconds
-                    val accStr = if (modAttempts.isEmpty()) "—"
-                    else "${(modAttempts.count { it.isCorrect } * 100) / modAttempts.size}%"
-                    val medianSecVal = if (modAttempts.isEmpty()) null
-                    else AdaptiveDifficultyEngine.medianLong(modAttempts.map { it.timeTakenMs }) / 1000.0
-                    val medStr = medianSecVal?.let { String.format(Locale.US, "%.1fs", it) } ?: "—"
+
+                    val totalCount = modDaily.sumOf { it.attemptCount }
+                    val totalCorrect = modDaily.sumOf { it.correctCount }
+                    val totalTimeMs = modDaily.sumOf { it.totalTimeMs }
+
+                    val todayAvgSec = todayMetric?.let { it.avgTimeMs / 1000.0 }
+                    val allAvgSec = if (totalCount > 0) (totalTimeMs.toDouble() / totalCount) / 1000.0 else null
+                    val accText = if (totalCount == 0) "no attempts yet" else "${(totalCorrect * 100) / totalCount}% accuracy"
+                    val todayAvgStr = todayAvgSec?.let { String.format(Locale.US, "%.1fs", it) } ?: "—"
+                    val allAvgStr = allAvgSec?.let { String.format(Locale.US, "%.1fs", it) } ?: "—"
 
                     HorizontalDivider(color = colors.rule)
                     Column(
@@ -376,20 +447,25 @@ fun StatsScreen(
                             Column(modifier = Modifier.weight(1.5f)) {
                                 Text(mod.displayName, fontSize = 14.sp, color = colors.text)
                                 Text(
-                                    "${mod.levelSpec(lvl).label} · target ${targetSec}s",
+                                    "${mod.levelSpec(lvl).label} · target ${targetSec}s · $accText",
                                     fontSize = 12.sp,
                                     color = colors.muted
                                 )
                             }
-                            Text(accStr, fontSize = 14.sp, color = colors.text, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
-                            Text(medStr, fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                            Text(todayAvgStr, fontSize = 14.sp, color = colors.dataAccent, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                            Text(allAvgStr, fontSize = 14.sp, color = colors.text, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                         }
 
-                        if (medianSecVal != null) {
-                            val scaleMax = (targetSec * 1.5f).coerceAtLeast(medianSecVal.toFloat() * 1.1f)
-                            val fillFrac = (medianSecVal.toFloat() / scaleMax).coerceIn(0f, 1f)
+                        val barValue = todayAvgSec ?: allAvgSec
+                        if (barValue != null) {
+                            val scaleMax = (targetSec * 1.5f).coerceAtLeast(barValue.toFloat() * 1.1f)
                             val targetFrac = (targetSec.toFloat() / scaleMax).coerceIn(0f, 1f)
-                            val barColor = if (medianSecVal <= targetSec) colors.positive else colors.negative
+                            val animatedFill by animateFloatAsState(
+                                targetValue = (barValue.toFloat() / scaleMax).coerceIn(0f, 1f),
+                                animationSpec = motion.defaultSpatial(),
+                                label = "bulletFill_${mod.id}"
+                            )
+                            val barColor = if (barValue <= targetSec) colors.positive else colors.negative
                             val trackBg = colors.raised
                             val tickColor = colors.text
                             Canvas(
@@ -399,7 +475,7 @@ fun StatsScreen(
                             ) {
                                 val h = size.height
                                 drawRect(color = trackBg, size = size)
-                                drawRect(color = barColor, size = androidx.compose.ui.geometry.Size(size.width * fillFrac, h))
+                                drawRect(color = barColor, size = androidx.compose.ui.geometry.Size(size.width * animatedFill, h))
                                 val tickX = size.width * targetFrac
                                 drawLine(tickColor, Offset(tickX, 0f), Offset(tickX, h), strokeWidth = 1.5.dp.toPx())
                             }
@@ -409,9 +485,50 @@ fun StatsScreen(
             }
         }
 
+        // Daily Module Average Log
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Daily Module Average Log", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                if (dailyMetrics.isEmpty()) {
+                    Text("No daily module records yet.", fontSize = 13.sp, color = colors.muted)
+                } else {
+                    dailyMetrics.take(16).forEachIndexed { idx, m ->
+                        if (idx > 0) HorizontalDivider(color = colors.rule)
+                        val modName = ModuleRegistry.find(m.moduleId)?.displayName ?: m.moduleId
+                        val dLabel = runCatching { LocalDate.parse(m.localDate).format(dateFormatter) }.getOrElse { m.localDate }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("$dLabel · $modName", fontSize = 13.sp, color = colors.text)
+                                Text(
+                                    "${m.correctCount}/${m.attemptCount} correct",
+                                    fontSize = 11.sp,
+                                    color = colors.faint
+                                )
+                            }
+                            Text(
+                                text = "avg ${String.format(Locale.US, "%.1fs", m.avgTimeMs / 1000.0)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.dataAccent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Weakest facts (Recall modules)
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -441,7 +558,7 @@ fun StatsScreen(
 
         // Level history
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
@@ -494,20 +611,57 @@ private fun LegendSwatch(color: androidx.compose.ui.graphics.Color, outlineOnly:
 }
 
 @Composable
-private fun TrendTab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun TrendTab(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val colors = LocalSpeedMathColors.current
+    val motion = LocalSpeedMathMotion.current
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.surface else colors.raised,
+        animationSpec = motion.fastEffects(),
+        label = "trendTabBg"
+    )
     Surface(
-        shape = RoundedCornerShape(4.dp),
-        color = if (selected) colors.surface else colors.raised,
+        shape = RoundedCornerShape(6.dp),
+        color = bg,
+        modifier = modifier.clickable { onClick() }
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 7.dp)) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) colors.text else colors.muted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModuleFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalSpeedMathColors.current
+    val motion = LocalSpeedMathMotion.current
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.primaryFill else colors.ground,
+        animationSpec = motion.fastEffects(),
+        label = "chipBg"
+    )
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = bg,
+        border = BorderStroke(1.dp, if (selected) colors.primaryFill else colors.border),
         modifier = Modifier.clickable { onClick() }
     ) {
         Text(
             text = label,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = if (selected) colors.text else colors.muted,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) colors.primaryInk else colors.muted,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
-

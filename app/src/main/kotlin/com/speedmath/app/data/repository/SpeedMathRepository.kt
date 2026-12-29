@@ -3,6 +3,7 @@ package com.speedmath.app.data.repository
 import androidx.room.withTransaction
 import com.speedmath.app.data.db.AppSettingsEntity
 import com.speedmath.app.data.db.AttemptEntity
+import com.speedmath.app.data.db.DailyModuleMetricEntity
 import com.speedmath.app.data.db.LevelHistoryEntity
 import com.speedmath.app.data.db.ModuleStateEntity
 import com.speedmath.app.data.db.SessionEntity
@@ -62,6 +63,7 @@ class SpeedMathRepository(
     private val moduleStateDao = db.moduleStateDao()
     private val levelHistoryDao = db.levelHistoryDao()
     private val settingsDao = db.appSettingsDao()
+    private val dailyModuleMetricDao = db.dailyModuleMetricDao()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -137,6 +139,9 @@ class SpeedMathRepository(
 
     fun observeLevelHistory(): Flow<List<LevelHistoryEntity>> =
         levelHistoryDao.observeAll()
+
+    fun observeDailyModuleMetrics(): Flow<List<DailyModuleMetricEntity>> =
+        dailyModuleMetricDao.observeAll()
 
     suspend fun hasCompletedToday(date: LocalDate = LocalDate.now()): Boolean =
         sessionDao.countCompletedDailyForDate(date.toString()) > 0
@@ -260,7 +265,28 @@ class SpeedMathRepository(
                     currentQuestionInModule = nextQuestionInModule
                 )
             )
+            refreshDailyModuleMetric(today, question.moduleId, now)
         }
+    }
+
+    private suspend fun refreshDailyModuleMetric(localDate: String, moduleId: String, nowMs: Long) {
+        val valid = attemptDao.getValidForDateAndModule(localDate, moduleId)
+        if (valid.isEmpty()) return
+        val totalMs = valid.sumOf { it.timeTakenMs }
+        val avgMs = totalMs / valid.size
+        val medianMs = AdaptiveDifficultyEngine.medianLong(valid.map { it.timeTakenMs })
+        dailyModuleMetricDao.upsert(
+            DailyModuleMetricEntity(
+                localDate = localDate,
+                moduleId = moduleId,
+                attemptCount = valid.size,
+                correctCount = valid.count { it.isCorrect },
+                totalTimeMs = totalMs,
+                avgTimeMs = avgMs,
+                medianTimeMs = medianMs,
+                updatedAtMs = nowMs
+            )
+        )
     }
 
     suspend fun recordDiscardedQuestion(

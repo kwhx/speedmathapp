@@ -1,5 +1,14 @@
 package com.speedmath.app.ui.grid
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import com.speedmath.app.data.repository.SpeedMathRepository
 import com.speedmath.app.ui.components.CustomNumericKeypad
 import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.domain.modules.AdditionGridDrill
 import com.speedmath.domain.modules.AdditionGridDrillGenerator
 import com.speedmath.domain.modules.GridItemType
@@ -149,6 +162,7 @@ fun GridDrillScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val colors = LocalSpeedMathColors.current
+    val motion = LocalSpeedMathMotion.current
     var showMatrix by remember { mutableStateOf(false) }
 
     if (state.finished) {
@@ -177,7 +191,9 @@ fun GridDrillScreen(
                     onClick = { viewModel.restart() },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primaryFill, contentColor = colors.primaryInk),
-                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
                 ) {
                     Text("New 10×10 Numbers", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -190,6 +206,12 @@ fun GridDrillScreen(
     }
 
     val prompt = state.drill.prompts[state.currentIndex]
+    val progressFrac by animateFloatAsState(
+        targetValue = (state.currentIndex + 1).toFloat() / state.drill.prompts.size.toFloat(),
+        animationSpec = motion.defaultSpatial(),
+        label = "gridProgress"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -197,58 +219,105 @@ fun GridDrillScreen(
             .systemBarsPadding(),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.text)
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.text)
+                    }
+                    Column {
+                        Text(
+                            text = "10×10 Drill",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.text,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${state.currentIndex + 1} / ${state.drill.prompts.size} · ${prompt.label}",
+                            fontSize = 12.sp,
+                            color = colors.muted,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Column {
-                    Text("10×10 Addition Drill", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.text)
-                    Text(
-                        "${state.currentIndex + 1} / ${state.drill.prompts.size} · ${prompt.label}",
-                        fontSize = 12.sp,
-                        color = colors.muted
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { showMatrix = !showMatrix }) {
+                        Text(if (showMatrix) "Hide map" else "Map", fontSize = 13.sp, color = colors.dataAccent)
+                    }
+                    TextButton(onClick = { viewModel.submit(skip = true) }) {
+                        Text("Skip", fontSize = 13.sp, color = colors.muted)
+                    }
                 }
             }
-            Row {
-                TextButton(onClick = { showMatrix = !showMatrix }) {
-                    Text(if (showMatrix) "Hide map" else "Map", fontSize = 13.sp, color = colors.dataAccent)
-                }
-                TextButton(onClick = { viewModel.submit(skip = true) }) {
-                    Text("Skip", fontSize = 13.sp, color = colors.muted)
-                }
+
+            // Smooth overall progress bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(colors.rule)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progressFrac)
+                        .fillMaxHeight()
+                        .background(colors.dataAccent)
+                )
             }
         }
 
-        if (showMatrix) {
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        // Collapsible centered 10x10 progress map (compact 8dp cells so prompt & answer box never get squeezed)
+        AnimatedVisibility(
+            visible = showMatrix,
+            enter = expandVertically(motion.defaultSpatial()) + fadeIn(motion.fastEffects()),
+            exit = shrinkVertically(motion.defaultSpatial()) + fadeOut(motion.fastEffects())
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
             ) {
-                for (r in 0 until 10) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        for (c in 0 until 10) {
-                            val idx = r * 11 + c
-                            val res = state.answeredCorrectly[idx]
-                            val isCur = state.currentIndex == idx
-                            Surface(
-                                shape = RoundedCornerShape(2.dp),
-                                color = when {
-                                    res == true -> colors.positive
-                                    res == false -> colors.negative
-                                    isCur -> colors.text
-                                    else -> colors.raised
-                                },
-                                modifier = Modifier.size(16.dp)
-                            ) {}
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        for (r in 0 until 10) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for (c in 0 until 10) {
+                                    val idx = r * 11 + c
+                                    val res = state.answeredCorrectly[idx]
+                                    val isCur = state.currentIndex == idx
+                                    Surface(
+                                        shape = RoundedCornerShape(2.dp),
+                                        color = when {
+                                            res == true -> colors.positive
+                                            res == false -> colors.negative
+                                            isCur -> colors.dataAccent
+                                            else -> colors.raised
+                                        },
+                                        modifier = Modifier.size(8.dp)
+                                    ) {}
+                                }
+                            }
                         }
                     }
                 }
@@ -264,49 +333,78 @@ fun GridDrillScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (prompt.type != GridItemType.CELL_SUM) {
-                Surface(shape = RoundedCornerShape(4.dp), color = colors.raised) {
+                Surface(shape = CircleShape, color = colors.raised) {
                     Text(
                         text = if (prompt.type == GridItemType.ROW_TOTAL) "Row Sum" else "Column Sum",
                         fontSize = 12.sp,
                         color = colors.muted,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (showMatrix) 4.dp else 8.dp))
             }
 
-            Text(
-                text = prompt.promptText,
-                style = TextStyle(
-                    fontSize = if (prompt.type == GridItemType.CELL_SUM) 38.sp else 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                    color = colors.text,
-                    textAlign = TextAlign.Center
+            AnimatedContent(
+                targetState = prompt.index,
+                transitionSpec = {
+                    fadeIn(motion.fastEffects()) togetherWith fadeOut(motion.fastEffects())
+                },
+                label = "gridPromptAnim"
+            ) { _ ->
+                Text(
+                    text = prompt.promptText,
+                    style = TextStyle(
+                        fontSize = when {
+                            prompt.type != GridItemType.CELL_SUM -> if (showMatrix) 17.sp else 20.sp
+                            showMatrix -> 28.sp
+                            else -> 36.sp
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        color = colors.text,
+                        textAlign = TextAlign.Center
+                    )
                 )
-            )
+            }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(if (showMatrix) 10.dp else 16.dp))
             val reveal = state.lastRevealText
             val wasCorrect = state.lastWasCorrect
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = when (wasCorrect) {
+            val boxScale by animateFloatAsState(
+                targetValue = if (reveal != null) 1.03f else 1f,
+                animationSpec = motion.expressivePop(),
+                label = "gridBoxPop"
+            )
+            val boxBg by animateColorAsState(
+                targetValue = when (wasCorrect) {
                     true -> colors.positiveBg
                     false -> colors.negativeBg
                     null -> colors.surface
                 },
-                border = BorderStroke(
-                    1.5.dp,
-                    when (wasCorrect) {
-                        true -> colors.positive
-                        false -> colors.negative
-                        null -> colors.controlBorder
-                    }
-                ),
+                animationSpec = motion.fastEffects(),
+                label = "gridBoxBg"
+            )
+            val boxBorder by animateColorAsState(
+                targetValue = when (wasCorrect) {
+                    true -> colors.positive
+                    false -> colors.negative
+                    null -> colors.controlBorder
+                },
+                animationSpec = motion.fastEffects(),
+                label = "gridBoxBorder"
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = boxBg,
+                border = BorderStroke(1.5.dp, boxBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(if (showMatrix) 52.dp else 64.dp)
+                    .graphicsLayer {
+                        scaleX = boxScale
+                        scaleY = boxScale
+                    }
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
@@ -337,4 +435,3 @@ fun GridDrillScreen(
         )
     }
 }
-

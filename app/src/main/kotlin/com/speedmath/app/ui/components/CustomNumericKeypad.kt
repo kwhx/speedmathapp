@@ -92,7 +92,7 @@ fun CustomNumericKeypad(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 KeypadKey(
-                    label = ".",
+                    label = if (allowDecimal) "." else "",
                     enabled = enabled && allowDecimal,
                     dimmed = !allowDecimal,
                     onClick = {

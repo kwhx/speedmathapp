@@ -6,12 +6,15 @@ import android.provider.DocumentsContract
 import androidx.room.withTransaction
 import com.speedmath.app.data.db.AppSettingsEntity
 import com.speedmath.app.data.db.AttemptEntity
+import com.speedmath.app.data.db.DailyModuleMetricEntity
 import com.speedmath.app.data.db.LevelHistoryEntity
 import com.speedmath.app.data.db.ModuleStateEntity
 import com.speedmath.app.data.db.SessionEntity
 import com.speedmath.app.data.db.SpeedMathDatabase
+import com.speedmath.domain.adaptive.AdaptiveDifficultyEngine
 import com.speedmath.domain.backup.BackupAttempt
 import com.speedmath.domain.backup.BackupBundle
+import com.speedmath.domain.backup.BackupDailyModuleMetric
 import com.speedmath.domain.backup.BackupLevelHistory
 import com.speedmath.domain.backup.BackupModuleState
 import com.speedmath.domain.backup.BackupSession
@@ -81,6 +84,18 @@ class BackupRepository(
                 timestampMs = it.timestampMs
             )
         }
+        val dailyMetrics = db.dailyModuleMetricDao().getAll().map {
+            BackupDailyModuleMetric(
+                localDate = it.localDate,
+                moduleId = it.moduleId,
+                attemptCount = it.attemptCount,
+                correctCount = it.correctCount,
+                totalTimeMs = it.totalTimeMs,
+                avgTimeMs = it.avgTimeMs,
+                medianTimeMs = it.medianTimeMs,
+                updatedAtMs = it.updatedAtMs
+            )
+        }
         val settingsEntity = db.appSettingsDao().get()
         val config = settingsEntity?.let {
             runCatching {
@@ -104,7 +119,8 @@ class BackupRepository(
             attempts = attempts,
             moduleStates = states,
             levelHistory = history,
-            settings = backupSettings
+            settings = backupSettings,
+            dailyModuleMetrics = dailyMetrics
         )
     }
 
@@ -121,6 +137,7 @@ class BackupRepository(
             }
             val currentSettings = db.appSettingsDao().get()
             db.withTransaction {
+                db.dailyModuleMetricDao().deleteAll()
                 db.attemptDao().deleteAll()
                 db.sessionDao().deleteAll()
                 db.moduleStateDao().deleteAll()
@@ -182,6 +199,41 @@ class BackupRepository(
                         )
                     }
                 )
+                val restoredMetrics = if (bundle.dailyModuleMetrics.isNotEmpty()) {
+                    bundle.dailyModuleMetrics.map {
+                        DailyModuleMetricEntity(
+                            localDate = it.localDate,
+                            moduleId = it.moduleId,
+                            attemptCount = it.attemptCount,
+                            correctCount = it.correctCount,
+                            totalTimeMs = it.totalTimeMs,
+                            avgTimeMs = it.avgTimeMs,
+                            medianTimeMs = it.medianTimeMs,
+                            updatedAtMs = it.updatedAtMs
+                        )
+                    }
+                } else {
+                    bundle.attempts
+                        .filter { !it.discarded }
+                        .groupBy { it.localDate to it.moduleId }
+                        .map { (key, list) ->
+                            val totalMs = list.sumOf { it.timeTakenMs }
+                            DailyModuleMetricEntity(
+                                localDate = key.first,
+                                moduleId = key.second,
+                                attemptCount = list.size,
+                                correctCount = list.count { it.isCorrect },
+                                totalTimeMs = totalMs,
+                                avgTimeMs = totalMs / list.size,
+                                medianTimeMs = AdaptiveDifficultyEngine.medianLong(list.map { it.timeTakenMs }),
+                                updatedAtMs = list.maxOf { it.timestampMs }
+                            )
+                        }
+                }
+                if (restoredMetrics.isNotEmpty()) {
+                    db.dailyModuleMetricDao().upsertAll(restoredMetrics)
+                }
+
                 db.appSettingsDao().upsert(
                     AppSettingsEntity(
                         id = 1,

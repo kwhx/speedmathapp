@@ -96,3 +96,19 @@ data class AppSettingsEntity(
     val customAlarmLabel: String? = null
 )
 
+@Entity(
+    tableName = "daily_module_metrics",
+    primaryKeys = ["localDate", "moduleId"],
+    indices = [Index("moduleId"), Index("localDate")]
+)
+data class DailyModuleMetricEntity(
+    val localDate: String,
+    val moduleId: String,
+    val attemptCount: Int,
+    val correctCount: Int,
+    val totalTimeMs: Long,
+    val avgTimeMs: Long,
+    val medianTimeMs: Long,
+    val updatedAtMs: Long
+)
+

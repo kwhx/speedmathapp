@@ -81,6 +81,11 @@ data class SpeedMathMotion(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow
     )
+
+    fun <T> expressivePop(): FiniteAnimationSpec<T> = if (reduceMotion) snap() else spring(
+        dampingRatio = 0.58f,
+        stiffness = Spring.StiffnessMedium
+    )
 }
 
 private val LightTokens = SpeedMathColors(

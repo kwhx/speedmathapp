@@ -61,6 +61,9 @@ interface AttemptDao {
     @Query("SELECT * FROM attempts WHERE moduleId = :moduleId AND discarded = 0 ORDER BY timestampMs ASC")
     suspend fun getValidForModule(moduleId: String): List<AttemptEntity>
 
+    @Query("SELECT * FROM attempts WHERE localDate = :localDate AND moduleId = :moduleId AND discarded = 0 ORDER BY timestampMs ASC")
+    suspend fun getValidForDateAndModule(localDate: String, moduleId: String): List<AttemptEntity>
+
     @Query("SELECT * FROM attempts WHERE discarded = 0 ORDER BY timestampMs ASC")
     fun observeAllValid(): Flow<List<AttemptEntity>>
 
@@ -120,5 +123,26 @@ interface AppSettingsDao {
 
     @Query("SELECT * FROM app_settings WHERE id = 1")
     suspend fun get(): AppSettingsEntity?
+}
+
+@Dao
+interface DailyModuleMetricDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(metric: DailyModuleMetricEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(metrics: List<DailyModuleMetricEntity>)
+
+    @Query("SELECT * FROM daily_module_metrics ORDER BY localDate DESC, moduleId ASC")
+    fun observeAll(): Flow<List<DailyModuleMetricEntity>>
+
+    @Query("SELECT * FROM daily_module_metrics ORDER BY localDate ASC, moduleId ASC")
+    suspend fun getAll(): List<DailyModuleMetricEntity>
+
+    @Query("SELECT * FROM daily_module_metrics WHERE localDate = :localDate ORDER BY moduleId ASC")
+    suspend fun getForDate(localDate: String): List<DailyModuleMetricEntity>
+
+    @Query("DELETE FROM daily_module_metrics")
+    suspend fun deleteAll()
 }
 

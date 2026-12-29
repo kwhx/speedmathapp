@@ -1,5 +1,6 @@
 package com.speedmath.app.ui.home
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -9,11 +10,13 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -45,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speedmath.app.alarm.DeviceCompatibilityHelper
@@ -265,12 +269,17 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     ModuleRegistry.modules.forEachIndexed { idx, _ ->
-                        val segColor = when {
+                        val targetColor = when {
                             streak.todayCompleted -> colors.positive
                             active != null && idx < activeIdx -> colors.dataAccent
                             active != null && idx == activeIdx -> colors.text
                             else -> colors.raised
                         }
+                        val segColor by animateColorAsState(
+                            targetValue = targetColor,
+                            animationSpec = motion.fastEffects(),
+                            label = "segmentColor$idx"
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -321,14 +330,16 @@ fun HomeScreen(
                         onClick = { onStartDaily(true) },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, colors.controlBorder),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .heightIn(min = 46.dp)
                     ) {
                         Text(
                             text = "Minimum Day · $minQuestionCount questions (keeps streak)",
                             fontSize = 13.sp,
-                            color = colors.muted
+                            color = colors.muted,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -425,13 +436,27 @@ fun HomeScreen(
         }
 
         // Optional Extra Drill
+        val drillInteraction = remember { MutableInteractionSource() }
+        val drillPressed by drillInteraction.collectIsPressedAsState()
+        val drillScale by animateFloatAsState(
+            targetValue = if (drillPressed) 0.98f else 1f,
+            animationSpec = motion.fastSpatial(),
+            label = "drillCardScale"
+        )
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onOpenGridDrill() }
+                .graphicsLayer {
+                    scaleX = drillScale
+                    scaleY = drillScale
+                }
+                .clickable(
+                    interactionSource = drillInteraction,
+                    indication = null
+                ) { onOpenGridDrill() }
         ) {
             Row(
                 modifier = Modifier.padding(16.dp),

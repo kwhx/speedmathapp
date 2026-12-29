@@ -5,6 +5,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +43,7 @@ import com.speedmath.app.ui.session.SessionViewModel
 import com.speedmath.app.ui.settings.SettingsScreen
 import com.speedmath.app.ui.stats.StatsScreen
 import com.speedmath.app.ui.theme.LocalSpeedMathColors
+import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.app.ui.theme.SpeedMathTheme
 
 private object Routes {
@@ -110,9 +116,26 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    val motion = LocalSpeedMathMotion.current
                     NavHost(
                         navController = navController,
-                        startDestination = startDestination
+                        startDestination = startDestination,
+                        enterTransition = {
+                            slideInHorizontally(animationSpec = motion.defaultSpatial()) { it / 4 } +
+                                fadeIn(animationSpec = motion.fastEffects())
+                        },
+                        exitTransition = {
+                            slideOutHorizontally(animationSpec = motion.defaultSpatial()) { -it / 6 } +
+                                fadeOut(animationSpec = motion.fastEffects())
+                        },
+                        popEnterTransition = {
+                            slideInHorizontally(animationSpec = motion.defaultSpatial()) { -it / 4 } +
+                                fadeIn(animationSpec = motion.fastEffects())
+                        },
+                        popExitTransition = {
+                            slideOutHorizontally(animationSpec = motion.defaultSpatial()) { it / 4 } +
+                                fadeOut(animationSpec = motion.fastEffects())
+                        }
                     ) {
                         composable(Routes.ONBOARDING) {
                             OnboardingScreen(

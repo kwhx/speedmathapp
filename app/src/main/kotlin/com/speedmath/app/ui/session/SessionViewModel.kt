@@ -37,6 +37,7 @@ data class ModuleSummaryRow(
     val levelLabel: String,
     val correct: Int,
     val total: Int,
+    val avgSeconds: Double,
     val medianSeconds: Double
 )
 
@@ -57,6 +58,7 @@ data class SessionUiState(
     val summaryRows: List<ModuleSummaryRow> = emptyList(),
     val totalCorrect: Int = 0,
     val totalQuestions: Int = 0,
+    val overallAvgSeconds: Double = 0.0,
     val overallMedianSeconds: Double = 0.0,
     val levelDecisions: List<AdaptiveDecision> = emptyList(),
     val backupStatus: String? = null
@@ -341,6 +343,7 @@ class SessionViewModel(
 
         val rows = buildSummaryRows(attempts)
         val allTimes = attempts.map { it.timeTakenMs }
+        val avgSec = if (allTimes.isEmpty()) 0.0 else (allTimes.sum().toDouble() / allTimes.size) / 1000.0
         val medianSec = if (allTimes.isEmpty()) 0.0 else AdaptiveDifficultyEngine.medianLong(allTimes) / 1000.0
 
         _state.update {
@@ -349,6 +352,7 @@ class SessionViewModel(
                 summaryRows = rows,
                 totalCorrect = attempts.count { a -> a.isCorrect },
                 totalQuestions = attempts.size,
+                overallAvgSeconds = avgSec,
                 overallMedianSeconds = medianSec,
                 levelDecisions = decisions.filter { d -> d.changed },
                 backupStatus = settings.lastBackupStatus
@@ -361,12 +365,15 @@ class SessionViewModel(
         return ModuleRegistry.modules.mapNotNull { mod ->
             val list = grouped[mod.id] ?: return@mapNotNull null
             val lvl = list.first().level
-            val medianSec = AdaptiveDifficultyEngine.medianLong(list.map { it.timeTakenMs }) / 1000.0
+            val times = list.map { it.timeTakenMs }
+            val avgSec = (times.sum().toDouble() / times.size) / 1000.0
+            val medianSec = AdaptiveDifficultyEngine.medianLong(times) / 1000.0
             ModuleSummaryRow(
                 moduleName = mod.displayName,
                 levelLabel = mod.levelSpec(lvl).label,
                 correct = list.count { it.isCorrect },
                 total = list.size,
+                avgSeconds = avgSec,
                 medianSeconds = medianSec
             )
         }

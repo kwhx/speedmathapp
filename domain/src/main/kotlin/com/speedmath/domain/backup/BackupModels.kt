@@ -66,6 +66,18 @@ data class BackupSettings(
 )
 
 @Serializable
+data class BackupDailyModuleMetric(
+    val localDate: String,
+    val moduleId: String,
+    val attemptCount: Int,
+    val correctCount: Int,
+    val totalTimeMs: Long,
+    val avgTimeMs: Long,
+    val medianTimeMs: Long,
+    val updatedAtMs: Long
+)
+
+@Serializable
 data class BackupBundle(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val exportedAtMs: Long,
@@ -73,7 +85,8 @@ data class BackupBundle(
     val attempts: List<BackupAttempt>,
     val moduleStates: List<BackupModuleState>,
     val levelHistory: List<BackupLevelHistory>,
-    val settings: BackupSettings
+    val settings: BackupSettings,
+    val dailyModuleMetrics: List<BackupDailyModuleMetric> = emptyList()
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1

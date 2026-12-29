@@ -2,13 +2,18 @@ package com.speedmath.app.ui.session
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -43,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,7 +89,18 @@ fun SessionScreen(
     // Strict lock: no going back or returning to Home until the routine reaches Summary
     BackHandler(enabled = state.stage != SessionStage.SUMMARY) {}
 
-    when (state.stage) {
+    val stageGroup = if (state.stage == SessionStage.REVEAL) SessionStage.QUESTION else state.stage
+    AnimatedContent(
+        targetState = stageGroup,
+        transitionSpec = {
+            (slideInHorizontally(animationSpec = motion.defaultSpatial()) { it / 5 } +
+                fadeIn(animationSpec = motion.fastEffects())) togetherWith
+                (slideOutHorizontally(animationSpec = motion.defaultSpatial()) { -it / 6 } +
+                    fadeOut(animationSpec = motion.fastEffects()))
+        },
+        label = "sessionStageTransition"
+    ) { activeStage ->
+    when (activeStage) {
         SessionStage.LOADING -> {
             Box(
                 modifier = Modifier
@@ -108,7 +125,7 @@ fun SessionScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(shape = CircleShape, color = colors.raised) {
@@ -337,6 +354,11 @@ fun SessionScreen(
                     Spacer(Modifier.height(26.dp))
 
                     val grade = state.lastGrade
+                    val revealPop by animateFloatAsState(
+                        targetValue = if (isReveal) 1.03f else 1f,
+                        animationSpec = motion.expressivePop(),
+                        label = "answerRevealPop"
+                    )
                     val boxBg by animateColorAsState(
                         targetValue = when {
                             grade == null -> colors.surface
@@ -363,6 +385,10 @@ fun SessionScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(72.dp)
+                            .graphicsLayer {
+                                scaleX = revealPop
+                                scaleY = revealPop
+                            }
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             Box(
@@ -418,14 +444,20 @@ fun SessionScreen(
                         }
                     }
 
-                    if (isReveal && grade != null && !grade.isCorrect && state.workedSolution != null) {
-                        Spacer(Modifier.height(14.dp))
-                        OutlinedButton(
-                            onClick = { viewModel.openWorkedSolution() },
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, colors.controlBorder)
-                        ) {
-                            Text("View Method (untimed)", color = colors.text, fontSize = 14.sp)
+                    AnimatedVisibility(
+                        visible = isReveal && grade != null && !grade.isCorrect && state.workedSolution != null,
+                        enter = expandVertically(motion.fastSpatial()) + fadeIn(motion.fastEffects()),
+                        exit = shrinkVertically(motion.fastSpatial()) + fadeOut(motion.fastEffects())
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = { viewModel.openWorkedSolution() },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colors.controlBorder)
+                            ) {
+                                Text("View Method (untimed)", color = colors.text, fontSize = 14.sp)
+                            }
                         }
                     }
                 }
@@ -528,6 +560,7 @@ fun SessionScreen(
 
         SessionStage.SUMMARY -> {
             val pct = if (state.totalQuestions == 0) 0 else (state.totalCorrect * 100) / state.totalQuestions
+            val avgStr = String.format(Locale.US, "%.1fs", state.overallAvgSeconds)
             val medianStr = String.format(Locale.US, "%.1fs", state.overallMedianSeconds)
             Column(
                 modifier = Modifier
@@ -544,7 +577,7 @@ fun SessionScreen(
                         style = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.text)
                     )
                     Text(
-                        text = "${state.totalCorrect} / ${state.totalQuestions} correct ($pct%) · median $medianStr",
+                        text = "${state.totalCorrect} / ${state.totalQuestions} correct ($pct%) · avg $avgStr · median $medianStr",
                         style = TextStyle(fontSize = 14.sp, color = colors.muted, fontFeatureSettings = "tnum")
                     )
                 }
@@ -598,9 +631,10 @@ fun SessionScreen(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Module", fontSize = 12.sp, color = colors.faint, modifier = Modifier.weight(1.4f))
-                            Text("Score", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
-                            Text("Median", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
+                            Text("Module", fontSize = 12.sp, color = colors.faint, modifier = Modifier.weight(1.3f))
+                            Text("Score", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.6f))
+                            Text("Avg", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.6f))
+                            Text("Median", fontSize = 12.sp, color = colors.faint, textAlign = TextAlign.End, modifier = Modifier.weight(0.6f))
                         }
                         state.summaryRows.forEach { row ->
                             HorizontalDivider(color = colors.rule, thickness = 1.dp)
@@ -610,7 +644,7 @@ fun SessionScreen(
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1.4f)) {
+                                Column(modifier = Modifier.weight(1.3f)) {
                                     Text(row.moduleName, fontSize = 14.sp, color = colors.text)
                                     Text(row.levelLabel, fontSize = 12.sp, color = colors.muted)
                                 }
@@ -619,14 +653,21 @@ fun SessionScreen(
                                     fontSize = 14.sp,
                                     color = colors.text,
                                     textAlign = TextAlign.End,
-                                    modifier = Modifier.weight(0.7f)
+                                    modifier = Modifier.weight(0.6f)
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1fs", row.avgSeconds),
+                                    fontSize = 14.sp,
+                                    color = colors.dataAccent,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(0.6f)
                                 )
                                 Text(
                                     text = String.format(Locale.US, "%.1fs", row.medianSeconds),
                                     fontSize = 14.sp,
                                     color = colors.muted,
                                     textAlign = TextAlign.End,
-                                    modifier = Modifier.weight(0.7f)
+                                    modifier = Modifier.weight(0.6f)
                                 )
                             }
                         }
@@ -655,5 +696,7 @@ fun SessionScreen(
                 }
             }
         }
+        SessionStage.REVEAL -> Unit
+    }
     }
 }

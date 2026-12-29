@@ -84,6 +84,44 @@ class DatabaseAndBackupTest {
     }
 
     @Test
+    fun migrate2To3CreatesAndBackfillsDailyModuleMetrics() {
+        val dbName = "migration-2-3-test"
+        migrationHelper.createDatabase(dbName, 2).apply {
+            execSQL(
+                """
+                INSERT INTO sessions (id, startedAtMs, endedAtMs, mode, status, localDate, currentModuleIndex, currentQuestionInModule)
+                VALUES (1, 1000, 20000, 'FULL', 'COMPLETED', '2026-12-28', 0, 2)
+                """.trimIndent()
+            )
+            execSQL(
+                """
+                INSERT INTO attempts (id, sessionId, timestampMs, localDate, moduleId, level, questionKey, questionDisplay, operandsJson, userAnswer, correctAnswer, isCorrect, timeTakenMs, discarded)
+                VALUES
+                    (1, 1, 2000, '2026-12-28', 'addition', 0, 'add:1', '10+10', '[]', '20', '20', 1, 4000, 0),
+                    (2, 1, 8000, '2026-12-28', 'addition', 0, 'add:2', '12+12', '[]', '24', '24', 1, 6000, 0),
+                    (3, 1, 9000, '2026-12-28', 'addition', 0, 'add:3', '14+14', '[]', '', '28', 0, 9999, 1)
+                """.trimIndent()
+            )
+            close()
+        }
+
+        val migrated = migrationHelper.runMigrationsAndValidate(
+            dbName,
+            3,
+            true,
+            SpeedMathDatabase.MIGRATION_2_3
+        )
+        migrated.query("SELECT attemptCount, correctCount, totalTimeMs, avgTimeMs FROM daily_module_metrics WHERE localDate = '2026-12-28' AND moduleId = 'addition'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(2, c.getInt(0))
+            assertEquals(2, c.getInt(1))
+            assertEquals(10000L, c.getLong(2))
+            assertEquals(5000L, c.getLong(3))
+        }
+        migrated.close()
+    }
+
+    @Test
     fun exportFollowedByImportRestoresAllTablesCleanly() = runTest {
         repo.ensureInitialized()
         repo.updateSettings {
@@ -129,6 +167,7 @@ class DatabaseAndBackupTest {
         val restoredSettings = repo.getSettings()
         val restoredLevels = repo.getLevelsByModule()
         val restoredAttempts = db.attemptDao().getAll()
+        val restoredDailyMetrics = db.dailyModuleMetricDao().getAll()
 
         assertEquals(originalSettings.alarmEnabled, restoredSettings.alarmEnabled)
         assertEquals(originalSettings.alarmHour, restoredSettings.alarmHour)
@@ -137,6 +176,8 @@ class DatabaseAndBackupTest {
         assertEquals(originalLevels[ModuleIds.ADDITION], restoredLevels[ModuleIds.ADDITION])
         assertEquals(originalAttempts.size, restoredAttempts.size)
         assertEquals(originalAttempts.first().questionKey, restoredAttempts.first().questionKey)
+        assertEquals(1, restoredDailyMetrics.size)
+        assertEquals(4500L, restoredDailyMetrics.first().avgTimeMs)
         assertNotNull(db.sessionDao().getById(session.id))
     }
 }
