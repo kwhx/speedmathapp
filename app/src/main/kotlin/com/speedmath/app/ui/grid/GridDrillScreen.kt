@@ -59,6 +59,7 @@ import com.speedmath.app.ui.theme.LocalSpeedMathMotion
 import com.speedmath.domain.modules.AdditionGridDrill
 import com.speedmath.domain.modules.AdditionGridDrillGenerator
 import com.speedmath.domain.modules.GridItemType
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,32 +81,49 @@ data class GridDrillUiState(
 )
 
 class GridDrillViewModel(
-    private val repository: SpeedMathRepository
+    private val repository: SpeedMathRepository,
+    private val revealDelayCorrectMs: Long = 650L,
+    private val revealDelayWrongMs: Long = 1500L
 ) : ViewModel() {
 
     private var startedAtMs = System.currentTimeMillis()
+    private var revealJob: Job? = null
+    private var revealToken: Long = 0L
+    private var isSubmitting = false
     private val _state = MutableStateFlow(GridDrillUiState())
     val state: StateFlow<GridDrillUiState> = _state.asStateFlow()
 
     fun restart() {
+        revealToken += 1L
+        revealJob?.cancel()
+        revealJob = null
+        isSubmitting = false
         startedAtMs = System.currentTimeMillis()
         _state.value = GridDrillUiState(drill = AdditionGridDrillGenerator.generate())
     }
 
     fun onDigit(d: String) {
-        if (_state.value.lastRevealText != null || _state.value.finished) return
-        _state.update { if (it.typedAnswer.length >= 6) it else it.copy(typedAnswer = it.typedAnswer + d) }
+        if (isSubmitting || _state.value.lastRevealText != null || _state.value.finished) return
+        _state.update {
+            if (it.lastRevealText != null || it.finished || it.typedAnswer.length >= 6) it
+            else it.copy(typedAnswer = it.typedAnswer + d)
+        }
     }
 
     fun onBackspace() {
-        if (_state.value.lastRevealText != null || _state.value.finished) return
-        _state.update { if (it.typedAnswer.isEmpty()) it else it.copy(typedAnswer = it.typedAnswer.dropLast(1)) }
+        if (isSubmitting || _state.value.lastRevealText != null || _state.value.finished) return
+        _state.update {
+            if (it.lastRevealText != null || it.finished || it.typedAnswer.isEmpty()) it
+            else it.copy(typedAnswer = it.typedAnswer.dropLast(1))
+        }
     }
 
     fun submit(skip: Boolean = false) {
+        if (isSubmitting) return
         val st = _state.value
         if (st.lastRevealText != null || st.finished) return
         val prompt = st.drill.prompts.getOrNull(st.currentIndex) ?: return
+        isSubmitting = true
         val entered = if (skip) null else st.typedAnswer.toIntOrNull()
         val isCorrect = entered != null && entered == prompt.expectedAnswer
 
@@ -121,13 +139,21 @@ class GridDrillViewModel(
                 lastWasCorrect = isCorrect
             )
         }
+        isSubmitting = false
 
-        viewModelScope.launch {
-            delay(if (isCorrect) 650L else 1500L)
-            val nextIdx = st.currentIndex + 1
-            if (nextIdx >= st.drill.prompts.size) {
+        revealToken += 1L
+        val token = revealToken
+        val totalPrompts = st.drill.prompts.size
+        val nextIdx = st.currentIndex + 1
+        revealJob?.cancel()
+        revealJob = viewModelScope.launch {
+            delay(if (isCorrect) revealDelayCorrectMs else revealDelayWrongMs)
+            if (token != revealToken) return@launch
+            if (nextIdx >= totalPrompts) {
                 val totalElapsed = System.currentTimeMillis() - startedAtMs
-                repository.recordGridDrillSession(newCorrect, st.drill.prompts.size, totalElapsed)
+                runCatching {
+                    repository.recordGridDrillSession(newCorrect, totalPrompts, totalElapsed)
+                }
                 _state.update {
                     it.copy(
                         finished = true,
@@ -147,6 +173,12 @@ class GridDrillViewModel(
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        revealToken += 1L
+        revealJob?.cancel()
+        super.onCleared()
     }
 
     class Factory(private val repository: SpeedMathRepository) : ViewModelProvider.Factory {

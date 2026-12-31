@@ -347,6 +347,11 @@ fun SessionScreen(
                                         style = TextStyle(fontSize = 13.sp, color = colors.muted)
                                     )
                                 }
+                            } else {
+                                Text(
+                                    text = "Resuming question…",
+                                    style = TextStyle(fontSize = 15.sp, color = colors.muted)
+                                )
                             }
                         }
                     }
@@ -465,8 +470,8 @@ fun SessionScreen(
                 // Custom numeric keypad
                 CustomNumericKeypad(
                     allowDecimal = question?.inputMode == AnswerInputMode.DECIMAL,
-                    enabled = !isReveal,
-                    submitEnabled = state.typedAnswer.isNotEmpty(),
+                    enabled = !isReveal && question != null,
+                    submitEnabled = question != null && state.typedAnswer.isNotEmpty(),
                     onDigit = viewModel::onDigit,
                     onDecimal = viewModel::onDecimal,
                     onBackspace = viewModel::onBackspace,

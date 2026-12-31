@@ -304,12 +304,16 @@ class BackupRepository(
             } ?: error("Could not write auto-backup file")
 
             val statusMsg = "Auto-backed up $fileName"
-            db.appSettingsDao().upsert(settings.copy(lastBackupStatus = statusMsg))
+            val latest = db.appSettingsDao().get() ?: settings
+            db.appSettingsDao().upsert(latest.copy(lastBackupStatus = statusMsg))
             statusMsg
         }.onFailure { err ->
-            db.appSettingsDao().upsert(
-                settings.copy(lastBackupStatus = "Auto-backup failed: ${err.message ?: "check folder access"}")
-            )
+            runCatching {
+                val latest = db.appSettingsDao().get() ?: settings
+                db.appSettingsDao().upsert(
+                    latest.copy(lastBackupStatus = "Auto-backup failed: ${err.message ?: "check folder access"}")
+                )
+            }
         }
     }
 }

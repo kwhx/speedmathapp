@@ -68,6 +68,7 @@ class PlacementViewModel(
     private var probe = ModulePlacementProbe(probeModules.first(), questionsPerLevel = 2)
     private val results = mutableMapOf<String, Int>()
     private var startTimeMs = 0L
+    private var isCompleting = false
 
     private val _state = MutableStateFlow(PlacementUiState(totalProbes = probeModules.size))
     val state: StateFlow<PlacementUiState> = _state.asStateFlow()
@@ -77,10 +78,12 @@ class PlacementViewModel(
     }
 
     fun onDigit(d: String) {
+        if (isCompleting || _state.value.finished) return
         _state.update { if (it.typedAnswer.length >= 14) it else it.copy(typedAnswer = it.typedAnswer + d) }
     }
 
     fun onDecimal() {
+        if (isCompleting || _state.value.finished) return
         _state.update {
             if (it.typedAnswer.contains('.')) it
             else it.copy(typedAnswer = it.typedAnswer + if (it.typedAnswer.isEmpty()) "0." else ".")
@@ -88,10 +91,12 @@ class PlacementViewModel(
     }
 
     fun onBackspace() {
+        if (isCompleting || _state.value.finished) return
         _state.update { if (it.typedAnswer.isEmpty()) it else it.copy(typedAnswer = it.typedAnswer.dropLast(1)) }
     }
 
     fun submit(gaveUp: Boolean = false) {
+        if (isCompleting || _state.value.finished) return
         val q = _state.value.question ?: return
         val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(100L)
         val raw = if (gaveUp) "" else _state.value.typedAnswer
@@ -112,6 +117,7 @@ class PlacementViewModel(
     }
 
     fun skipAndSave() {
+        if (isCompleting || _state.value.finished) return
         finishPlacement()
     }
 
@@ -131,9 +137,11 @@ class PlacementViewModel(
     }
 
     private fun finishPlacement() {
+        if (isCompleting) return
+        isCompleting = true
         viewModelScope.launch {
             val completeMap = ModuleRegistry.modules.associate { it.id to (results[it.id] ?: 0) }
-            repository.applyPlacementResults(completeMap)
+            runCatching { repository.applyPlacementResults(completeMap) }
             _state.update { it.copy(finished = true, placedLevels = completeMap) }
         }
     }

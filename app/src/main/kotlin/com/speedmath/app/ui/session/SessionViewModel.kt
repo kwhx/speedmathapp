@@ -11,6 +11,7 @@ import com.speedmath.domain.adaptive.AdaptiveDifficultyEngine
 import com.speedmath.domain.model.GradeResult
 import com.speedmath.domain.model.ModuleKind
 import com.speedmath.domain.model.Question
+import com.speedmath.domain.model.SessionMode
 import com.speedmath.domain.model.WorkedSolution
 import com.speedmath.domain.modules.ModuleRegistry
 import com.speedmath.domain.session.ModulePlanItem
@@ -21,7 +22,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class SessionStage {
     LOADING,
@@ -67,59 +71,75 @@ data class SessionUiState(
 class SessionViewModel(
     private val repository: SpeedMathRepository,
     private val alarmScheduler: AlarmScheduler,
-    private val isMinimumDay: Boolean
+    private val isMinimumDay: Boolean,
+    private val revealDelayMs: Long = 2000L
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SessionUiState(isMinimumDay = isMinimumDay))
     val state: StateFlow<SessionUiState> = _state.asStateFlow()
 
-    private lateinit var plan: SessionPlan
+    private val stateMutex = Mutex()
+    private var plan: SessionPlan? = null
     private var sessionId: Long = 0L
     private var moduleIndex: Int = 0
     private var questionIndexInModule: Int = 0
     private var questionStartMonoMs: Long = 0L
     private var timerJob: Job? = null
     private var revealJob: Job? = null
+    private var revealToken: Long = 0L
+    private var pendingAdvanceFromReveal: Boolean = false
+    private var pendingPersistJob: Job? = null
+    private var isInForeground: Boolean = true
+    private var isSubmitting: Boolean = false
     private val sessionFactCounts = mutableMapOf<String, MutableMap<String, Int>>()
 
     init {
         viewModelScope.launch {
-            val session = repository.startOrResumeDailySession(isMinimumDay)
-            sessionId = session.id
-            val effectiveMin = session.mode == com.speedmath.domain.model.SessionMode.MINIMUM
-            plan = repository.buildSessionPlan(effectiveMin)
-            moduleIndex = session.currentModuleIndex.coerceIn(0, plan.items.lastIndex)
-            questionIndexInModule = session.currentQuestionInModule.coerceAtLeast(0)
+            stateMutex.withLock {
+                val session = repository.startOrResumeDailySession(isMinimumDay)
+                sessionId = session.id
+                val effectiveMin = session.mode == SessionMode.MINIMUM
+                val builtPlan = repository.buildSessionPlan(effectiveMin)
+                plan = builtPlan
 
-            // Reconstruct in-session recall counts if resuming mid-session
-            repository.getValidAttemptsForSession(sessionId).forEach { att ->
-                val fact = att.questionKey.substringAfter(':', "")
-                if (fact.isNotEmpty()) {
-                    val map = sessionFactCounts.getOrPut(att.moduleId) { mutableMapOf() }
-                    map[fact] = (map[fact] ?: 0) + 1
+                val (normMod, normQ) = normalizeCursor(
+                    activePlan = builtPlan,
+                    rawModuleIndex = session.currentModuleIndex,
+                    rawQuestionIndex = session.currentQuestionInModule
+                )
+                moduleIndex = normMod
+                questionIndexInModule = normQ
+
+                // Reconstruct in-session recall counts if resuming mid-session
+                repository.getValidAttemptsForSession(sessionId).forEach { att ->
+                    val fact = att.questionKey.substringAfter(':', "")
+                    if (fact.isNotEmpty()) {
+                        val map = sessionFactCounts.getOrPut(att.moduleId) { mutableMapOf() }
+                        map[fact] = (map[fact] ?: 0) + 1
+                    }
                 }
-            }
 
-            // Track 20-minute abandon reminder for this active session
-            repository.setAbandonReminderSessionId(sessionId)
-            alarmScheduler.scheduleAbandonReminder20Minutes(sessionId)
+                // Track 20-minute abandon reminder for this active session
+                runCatching {
+                    repository.setAbandonReminderSessionId(sessionId)
+                    alarmScheduler.scheduleAbandonReminder20Minutes(sessionId)
+                }
 
-            if (moduleIndex >= plan.items.size ||
-                (moduleIndex == plan.items.lastIndex && questionIndexInModule >= plan.items[moduleIndex].questionCount)
-            ) {
-                finishSession()
-            } else {
-                val item = plan.items[moduleIndex]
-                _state.update {
-                    it.copy(
-                        stage = SessionStage.MODULE_INTRO,
-                        sessionId = sessionId,
-                        isMinimumDay = effectiveMin,
-                        moduleIndex = moduleIndex,
-                        questionIndexInModule = questionIndexInModule,
-                        totalModules = plan.items.size,
-                        currentModuleItem = item
-                    )
+                if (moduleIndex >= builtPlan.items.size) {
+                    finishSessionLocked()
+                } else {
+                    val item = builtPlan.items[moduleIndex]
+                    _state.update {
+                        it.copy(
+                            stage = SessionStage.MODULE_INTRO,
+                            sessionId = sessionId,
+                            isMinimumDay = effectiveMin,
+                            moduleIndex = moduleIndex,
+                            questionIndexInModule = questionIndexInModule,
+                            totalModules = builtPlan.items.size,
+                            currentModuleItem = item
+                        )
+                    }
                 }
             }
         }
@@ -127,43 +147,61 @@ class SessionViewModel(
 
     fun startCurrentModuleOrQuestion() {
         viewModelScope.launch {
-            presentNextQuestion(discardedNotice = false)
+            stateMutex.withLock {
+                if (_state.value.stage != SessionStage.MODULE_INTRO) return@withLock
+                val activePlan = plan ?: return@withLock
+                val (normMod, normQ) = normalizeCursor(activePlan, moduleIndex, questionIndexInModule)
+                moduleIndex = normMod
+                questionIndexInModule = normQ
+                if (moduleIndex >= activePlan.items.size) {
+                    finishSessionLocked()
+                } else {
+                    presentNextQuestionLocked(discardedNotice = false)
+                }
+            }
         }
     }
 
     fun onDigit(digit: String) {
-        if (_state.value.stage != SessionStage.QUESTION) return
+        if (_state.value.stage != SessionStage.QUESTION || isSubmitting) return
         _state.update { st ->
-            if (st.typedAnswer.length >= 14) st
+            if (st.stage != SessionStage.QUESTION || st.currentQuestion == null) st
+            else if (st.typedAnswer.length >= 14) st
             else st.copy(typedAnswer = st.typedAnswer + digit)
         }
     }
 
     fun onDecimal() {
         val st = _state.value
-        if (st.stage != SessionStage.QUESTION) return
+        if (st.stage != SessionStage.QUESTION || st.currentQuestion == null || isSubmitting) return
         if (st.typedAnswer.contains('.')) return
         val prefix = if (st.typedAnswer.isEmpty()) "0." else "."
-        _state.update { it.copy(typedAnswer = it.typedAnswer + prefix) }
+        _state.update { cur ->
+            if (cur.stage != SessionStage.QUESTION || cur.currentQuestion == null || cur.typedAnswer.contains('.')) cur
+            else cur.copy(typedAnswer = cur.typedAnswer + prefix)
+        }
     }
 
     fun onBackspace() {
-        if (_state.value.stage != SessionStage.QUESTION) return
+        if (_state.value.stage != SessionStage.QUESTION || isSubmitting) return
         _state.update { st ->
-            if (st.typedAnswer.isEmpty()) st
+            if (st.stage != SessionStage.QUESTION || st.currentQuestion == null || st.typedAnswer.isEmpty()) st
             else st.copy(typedAnswer = st.typedAnswer.dropLast(1))
         }
     }
 
     fun submitAnswer(gaveUp: Boolean = false) {
-        val st = _state.value
-        if (st.stage != SessionStage.QUESTION) return
-        val q = st.currentQuestion ?: return
-        val item = st.currentModuleItem ?: return
+        if (isSubmitting) return
+        val snap = _state.value
+        if (snap.stage != SessionStage.QUESTION) return
+        val q = snap.currentQuestion ?: return
+        val item = snap.currentModuleItem ?: return
+        val activePlan = plan ?: return
+        isSubmitting = true
         timerJob?.cancel()
 
         val timeTakenMs = (System.currentTimeMillis() - questionStartMonoMs).coerceAtLeast(100L)
-        val raw = if (gaveUp) "" else st.typedAnswer
+        val raw = if (gaveUp) "" else snap.typedAnswer
         val grade = item.module.grade(q, raw)
 
         q.factKey?.let { fk ->
@@ -173,27 +211,26 @@ class SessionViewModel(
             }
         }
 
-        // Compute next cursor
-        var nextMod = moduleIndex
-        var nextQ = questionIndexInModule + 1
-        if (nextQ >= item.questionCount) {
-            nextMod += 1
-            nextQ = 0
-        }
+        val (nextMod, nextQ) = normalizeCursor(activePlan, moduleIndex, questionIndexInModule + 1)
 
-        viewModelScope.launch {
-            repository.recordAttemptAndAdvance(
-                sessionId = sessionId,
-                question = q,
-                userAnswer = if (gaveUp) "I don't know" else grade.userInputNormalized,
-                isCorrect = grade.isCorrect,
-                timeTakenMs = timeTakenMs,
-                nextModuleIndex = nextMod,
-                nextQuestionInModule = nextQ
-            )
+        val previousPersist = pendingPersistJob
+        pendingPersistJob = viewModelScope.launch {
+            runCatching { previousPersist?.join() }
+            runCatching {
+                repository.recordAttemptAndAdvance(
+                    sessionId = sessionId,
+                    question = q,
+                    userAnswer = if (gaveUp) "I don't know" else grade.userInputNormalized,
+                    isCorrect = grade.isCorrect,
+                    timeTakenMs = timeTakenMs,
+                    nextModuleIndex = nextMod,
+                    nextQuestionInModule = nextQ
+                )
+            }
         }
 
         val solution = if (!grade.isCorrect) item.module.explain(q) else null
+        pendingAdvanceFromReveal = false
         _state.update {
             it.copy(
                 stage = SessionStage.REVEAL,
@@ -202,97 +239,168 @@ class SessionViewModel(
                 elapsedMs = timeTakenMs
             )
         }
+        isSubmitting = false
 
-        revealJob?.cancel()
-        revealJob = viewModelScope.launch {
-            delay(2000L)
-            advanceAfterReveal()
-        }
+        scheduleRevealAdvance()
     }
 
     fun openWorkedSolution() {
         val st = _state.value
         if (st.stage != SessionStage.REVEAL || st.workedSolution == null) return
-        revealJob?.cancel()
-        _state.update { it.copy(stage = SessionStage.WORKED_SOLUTION) }
+        invalidateRevealJob()
+        pendingAdvanceFromReveal = false
+        _state.update { cur ->
+            if (cur.stage == SessionStage.REVEAL && cur.workedSolution != null) {
+                cur.copy(stage = SessionStage.WORKED_SOLUTION)
+            } else {
+                cur
+            }
+        }
     }
 
     fun continueFromWorkedSolution() {
-        if (_state.value.stage != SessionStage.WORKED_SOLUTION) return
         viewModelScope.launch {
-            advanceAfterReveal()
+            stateMutex.withLock {
+                if (_state.value.stage != SessionStage.WORKED_SOLUTION) return@withLock
+                pendingAdvanceFromReveal = false
+                advanceAfterRevealLocked()
+            }
         }
     }
 
     fun onAppBackgroundedMidQuestion() {
-        val st = _state.value
-        if (st.stage != SessionStage.QUESTION) return
-        val q = st.currentQuestion ?: return
+        isInForeground = false
         timerJob?.cancel()
-        val elapsed = (System.currentTimeMillis() - questionStartMonoMs).coerceAtLeast(0L)
-        viewModelScope.launch {
-            repository.recordDiscardedQuestion(sessionId, q, elapsed)
-        }
-        _state.update {
-            it.copy(
-                currentQuestion = null,
-                typedAnswer = "",
-                discardedNotice = true
-            )
+        val st = _state.value
+        when (st.stage) {
+            SessionStage.QUESTION -> {
+                val q = st.currentQuestion ?: return
+                val elapsed = (System.currentTimeMillis() - questionStartMonoMs).coerceAtLeast(0L)
+                val previousPersist = pendingPersistJob
+                pendingPersistJob = viewModelScope.launch {
+                    runCatching { previousPersist?.join() }
+                    runCatching { repository.recordDiscardedQuestion(sessionId, q, elapsed) }
+                }
+                _state.update { cur ->
+                    if (cur.stage == SessionStage.QUESTION) {
+                        cur.copy(
+                            currentQuestion = null,
+                            typedAnswer = "",
+                            discardedNotice = true
+                        )
+                    } else {
+                        cur
+                    }
+                }
+            }
+            SessionStage.REVEAL -> {
+                // Pause reveal timer while backgrounded so next question timer never starts off-screen
+                invalidateRevealJob()
+                pendingAdvanceFromReveal = true
+            }
+            else -> Unit
         }
     }
 
     fun onAppForegrounded() {
-        val st = _state.value
-        if (st.stage == SessionStage.QUESTION && st.currentQuestion == null) {
-            viewModelScope.launch {
-                presentNextQuestion(discardedNotice = true)
-            }
-        }
-    }
-
-    private suspend fun advanceAfterReveal() {
-        val item = plan.items[moduleIndex]
-        questionIndexInModule += 1
-        if (questionIndexInModule >= item.questionCount) {
-            moduleIndex += 1
-            questionIndexInModule = 0
-            if (moduleIndex >= plan.items.size) {
-                finishSession()
-            } else {
-                val nextItem = plan.items[moduleIndex]
-                _state.update {
-                    it.copy(
-                        stage = SessionStage.MODULE_INTRO,
-                        moduleIndex = moduleIndex,
-                        questionIndexInModule = 0,
-                        currentModuleItem = nextItem,
-                        currentQuestion = null,
-                        typedAnswer = "",
-                        lastGrade = null,
-                        workedSolution = null,
-                        discardedNotice = false
-                    )
+        isInForeground = true
+        viewModelScope.launch {
+            stateMutex.withLock {
+                val st = _state.value
+                when {
+                    st.stage == SessionStage.QUESTION && st.currentQuestion == null -> {
+                        presentNextQuestionLocked(discardedNotice = st.discardedNotice)
+                    }
+                    st.stage == SessionStage.REVEAL &&
+                        (pendingAdvanceFromReveal || revealJob?.isActive != true) -> {
+                        pendingAdvanceFromReveal = false
+                        advanceAfterRevealLocked()
+                    }
                 }
             }
-        } else {
-            presentNextQuestion(discardedNotice = false)
         }
     }
 
-    private suspend fun presentNextQuestion(discardedNotice: Boolean) {
-        val item = plan.items[moduleIndex]
+    private fun scheduleRevealAdvance() {
+        revealToken += 1L
+        val token = revealToken
+        revealJob?.cancel()
+        revealJob = viewModelScope.launch {
+            delay(revealDelayMs)
+            stateMutex.withLock {
+                if (token != revealToken || _state.value.stage != SessionStage.REVEAL) {
+                    return@withLock
+                }
+                if (!isInForeground) {
+                    pendingAdvanceFromReveal = true
+                    return@withLock
+                }
+                advanceAfterRevealLocked()
+            }
+        }
+    }
+
+    private fun invalidateRevealJob() {
+        revealToken += 1L
+        revealJob?.cancel()
+        revealJob = null
+    }
+
+    private suspend fun advanceAfterRevealLocked() {
+        val activePlan = plan ?: return
+        val prevModuleIndex = moduleIndex
+        val (nextMod, nextQ) = normalizeCursor(activePlan, moduleIndex, questionIndexInModule + 1)
+        moduleIndex = nextMod
+        questionIndexInModule = nextQ
+
+        if (moduleIndex >= activePlan.items.size) {
+            finishSessionLocked()
+        } else if (moduleIndex != prevModuleIndex) {
+            val nextItem = activePlan.items[moduleIndex]
+            _state.update {
+                it.copy(
+                    stage = SessionStage.MODULE_INTRO,
+                    moduleIndex = moduleIndex,
+                    questionIndexInModule = 0,
+                    currentModuleItem = nextItem,
+                    currentQuestion = null,
+                    typedAnswer = "",
+                    lastGrade = null,
+                    workedSolution = null,
+                    discardedNotice = false
+                )
+            }
+        } else {
+            presentNextQuestionLocked(discardedNotice = false)
+        }
+    }
+
+    private suspend fun presentNextQuestionLocked(discardedNotice: Boolean) {
+        val activePlan = plan ?: return
+        val (normMod, normQ) = normalizeCursor(activePlan, moduleIndex, questionIndexInModule)
+        moduleIndex = normMod
+        questionIndexInModule = normQ
+        if (moduleIndex >= activePlan.items.size) {
+            finishSessionLocked()
+            return
+        }
+
+        val item = activePlan.items[moduleIndex]
+        runCatching { pendingPersistJob?.join() }
+
         val recentKeys = if (item.module.kind == ModuleKind.CALCULATION) {
-            repository.getRecentQuestionKeys(item.module.id, days = 7)
+            runCatching { repository.getRecentQuestionKeys(item.module.id, days = 7) }.getOrDefault(emptySet())
         } else {
             emptySet()
         }
         val weights = if (item.module.kind == ModuleKind.RECALL) {
-            repository.getFactWeightsForModule(
-                module = item.module,
-                level = item.level,
-                currentSessionFactCounts = sessionFactCounts[item.module.id].orEmpty()
-            )
+            runCatching {
+                repository.getFactWeightsForModule(
+                    module = item.module,
+                    level = item.level,
+                    currentSessionFactCounts = sessionFactCounts[item.module.id].orEmpty()
+                )
+            }.getOrDefault(emptyMap())
         } else {
             emptyMap()
         }
@@ -301,6 +409,24 @@ class SessionViewModel(
             recentQuestionKeys = recentKeys,
             factWeights = weights
         )
+
+        if (!isInForeground) {
+            _state.update {
+                it.copy(
+                    stage = SessionStage.QUESTION,
+                    moduleIndex = moduleIndex,
+                    questionIndexInModule = questionIndexInModule,
+                    currentModuleItem = item,
+                    currentQuestion = null,
+                    typedAnswer = "",
+                    elapsedMs = 0L,
+                    lastGrade = null,
+                    workedSolution = null,
+                    discardedNotice = discardedNotice
+                )
+            }
+            return
+        }
 
         questionStartMonoMs = System.currentTimeMillis()
         _state.update {
@@ -323,23 +449,36 @@ class SessionViewModel(
     private fun startTimer() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
-            while (true) {
+            while (isActive) {
                 delay(100L)
-                _state.update {
-                    it.copy(elapsedMs = System.currentTimeMillis() - questionStartMonoMs)
+                _state.update { cur ->
+                    if (cur.stage == SessionStage.QUESTION && cur.currentQuestion != null) {
+                        cur.copy(elapsedMs = System.currentTimeMillis() - questionStartMonoMs)
+                    } else {
+                        cur
+                    }
                 }
             }
         }
     }
 
-    private suspend fun finishSession() {
+    private suspend fun finishSessionLocked() {
         timerJob?.cancel()
-        revealJob?.cancel()
-        alarmScheduler.cancelAbandonReminder()
-        val decisions = repository.completeSessionAndEvaluateLevels(sessionId)
-        alarmScheduler.rescheduleDailyAlarm()
-        val attempts = repository.getValidAttemptsForSession(sessionId)
-        val settings = repository.getSettings()
+        timerJob = null
+        // Bump token without self-cancelling if finishSessionLocked is running inside revealJob
+        revealToken += 1L
+        pendingAdvanceFromReveal = false
+        runCatching { pendingPersistJob?.join() }
+        runCatching { alarmScheduler.cancelAbandonReminder() }
+
+        val decisions = runCatching {
+            repository.completeSessionAndEvaluateLevels(sessionId)
+        }.getOrDefault(emptyList())
+
+        runCatching { alarmScheduler.rescheduleDailyAlarm() }
+
+        val attempts = runCatching { repository.getValidAttemptsForSession(sessionId) }.getOrDefault(emptyList())
+        val backupStatus = runCatching { repository.getSettings().lastBackupStatus }.getOrNull()
 
         val rows = buildSummaryRows(attempts)
         val allTimes = attempts.map { it.timeTakenMs }
@@ -355,9 +494,28 @@ class SessionViewModel(
                 overallAvgSeconds = avgSec,
                 overallMedianSeconds = medianSec,
                 levelDecisions = decisions.filter { d -> d.changed },
-                backupStatus = settings.lastBackupStatus
+                backupStatus = backupStatus
             )
         }
+    }
+
+    private fun normalizeCursor(
+        activePlan: SessionPlan,
+        rawModuleIndex: Int,
+        rawQuestionIndex: Int
+    ): Pair<Int, Int> {
+        var mod = rawModuleIndex.coerceAtLeast(0)
+        var q = rawQuestionIndex.coerceAtLeast(0)
+        while (mod < activePlan.items.size) {
+            val count = activePlan.items[mod].questionCount
+            if (count <= 0 || q >= count) {
+                mod += 1
+                q = 0
+            } else {
+                return mod to q
+            }
+        }
+        return activePlan.items.size to 0
     }
 
     private fun buildSummaryRows(attempts: List<AttemptEntity>): List<ModuleSummaryRow> {
@@ -381,7 +539,7 @@ class SessionViewModel(
 
     override fun onCleared() {
         timerJob?.cancel()
-        revealJob?.cancel()
+        invalidateRevealJob()
         super.onCleared()
     }
 
@@ -396,4 +554,3 @@ class SessionViewModel(
         }
     }
 }
-

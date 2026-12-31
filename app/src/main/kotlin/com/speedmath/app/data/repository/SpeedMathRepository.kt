@@ -27,6 +27,8 @@ import com.speedmath.domain.session.StreakCalculator
 import com.speedmath.domain.session.StreakSummary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -70,7 +72,15 @@ class SpeedMathRepository(
         encodeDefaults = true
     }
 
+    private val settingsMutex = Mutex()
+
     suspend fun ensureInitialized() {
+        settingsMutex.withLock {
+            ensureInitializedLocked()
+        }
+    }
+
+    private suspend fun ensureInitializedLocked() {
         val now = System.currentTimeMillis()
         if (settingsDao.get() == null) {
             settingsDao.upsert(
@@ -94,16 +104,18 @@ class SpeedMathRepository(
         entity?.toDomain() ?: AppSettings()
     }
 
-    suspend fun getSettings(): AppSettings {
-        ensureInitialized()
-        return settingsDao.get()?.toDomain() ?: AppSettings()
+    suspend fun getSettings(): AppSettings = settingsMutex.withLock {
+        ensureInitializedLocked()
+        settingsDao.get()?.toDomain() ?: AppSettings()
     }
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        ensureInitialized()
-        val current = getSettings()
-        val updated = transform(current)
-        settingsDao.upsert(updated.toEntity())
+        settingsMutex.withLock {
+            ensureInitializedLocked()
+            val current = settingsDao.get()?.toDomain() ?: AppSettings()
+            val updated = transform(current)
+            settingsDao.upsert(updated.toEntity())
+        }
     }
 
     fun observeModuleStates(): Flow<Map<String, ModuleStateEntity>> =
@@ -383,8 +395,8 @@ class SpeedMathRepository(
             }
         }
 
-        // Trigger SAF auto-backup if configured
-        backupManager.writeAutoBackupIfConfigured()
+        // Trigger SAF auto-backup if configured (best-effort, never blocks session completion)
+        runCatching { backupManager.writeAutoBackupIfConfigured() }
         return decisions
     }
 
@@ -445,7 +457,7 @@ class SpeedMathRepository(
                 currentQuestionInModule = correctCount
             )
         )
-        backupManager.writeAutoBackupIfConfigured()
+        runCatching { backupManager.writeAutoBackupIfConfigured() }
         // sessionId recorded for optional history
         sessionId
     }

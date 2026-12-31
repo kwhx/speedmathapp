@@ -100,9 +100,10 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val navController = rememberNavController()
                     val runningSession = initialActiveSession
+                    val initialIsMin = runningSession?.mode == SessionMode.MINIMUM
                     val startDestination = when {
-                        openSessionTrigger -> Routes.session(runningSession?.mode == SessionMode.MINIMUM)
-                        runningSession != null -> Routes.session(runningSession.mode == SessionMode.MINIMUM)
+                        openSessionTrigger -> Routes.session(initialIsMin)
+                        runningSession != null -> Routes.session(initialIsMin)
                         !loadedSettings.onboardingCompleted -> Routes.ONBOARDING
                         else -> Routes.HOME
                     }
@@ -110,8 +111,12 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(openSessionTrigger) {
                         if (openSessionTrigger) {
                             openSessionTrigger = false
-                            navController.navigate(Routes.session(false)) {
-                                launchSingleTop = true
+                            val currentRoute = navController.currentBackStackEntry?.destination?.route
+                            if (currentRoute != Routes.SESSION) {
+                                val active = repo.getActiveTodaySession()
+                                navController.navigate(Routes.session(active?.mode == SessionMode.MINIMUM)) {
+                                    launchSingleTop = true
+                                }
                             }
                         }
                     }
